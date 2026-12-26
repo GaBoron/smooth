@@ -389,6 +389,9 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if cfg.codex {
             all.extend(codex());
         }
+        if cfg.antigravity {
+            all.extend(antigravity());
+        }
         let files = t3_files();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
@@ -412,7 +415,8 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "antigravity" => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         link.send(Msg::Limits(all, found));
     });
@@ -428,6 +432,26 @@ fn fetched(url: &str) -> String {
     kept.retain(|k| k.0 != url);
     kept.push((url.into(), Instant::now(), text.clone()));
     text
+}
+fn antigravity() -> Option<Plan> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    static KEPT: Mutex<Option<(Instant, Option<Plan>)>> = Mutex::new(None);
+    {
+        let kept = KEPT.lock().unwrap();
+        if let Some((at, plan)) = kept.as_ref() {
+            if at.elapsed().as_secs() < 290 {
+                return plan.clone();
+            }
+        }
+    }
+    let exe = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"agy\bin\agy.exe")).filter(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("agy"));
+    let out = std::process::Command::new(exe).args(["usage", "--json"]).creation_flags(CREATE_NO_WINDOW).output().ok();
+    let fresh = out.filter(|o| o.status.success()).and_then(|o| usage::antigravity(&String::from_utf8_lossy(&o.stdout), os::util::now()));
+    let mut kept = KEPT.lock().unwrap();
+    let result = fresh.or_else(|| kept.as_ref().and_then(|(_, p)| p.clone()));
+    *kept = Some((Instant::now(), result.clone()));
+    result
 }
 fn codex() -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};

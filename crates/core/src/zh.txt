@@ -397,6 +397,7 @@ Where the numbers come from = 数据来源
 Found: = 已找到：
 Not on this PC. It knows the limits of all accounts you use in it = 本机未安装。它可以读取其中使用的所有账号额度
 Reads what it writes down on this PC = 读取它在本机记录的额度信息
+Reads your limits from Antigravity CLI = 从 Antigravity CLI 读取你的额度信息
 No limits in there = 其中没有额度信息
 Something else = 其他来源
 A JSON file or an https:// address = JSON 文件或 https:// 地址
