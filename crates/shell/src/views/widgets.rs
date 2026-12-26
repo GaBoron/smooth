@@ -299,6 +299,14 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     }
     ui.out.body = Some((a, plans_height(st)));
 }
+fn service_app<'a>(apps: &'a [smooth_platform::apps::App], maker: &str) -> Option<&'a smooth_platform::apps::App> {
+    let m = maker.to_ascii_lowercase();
+    apps.iter()
+        .find(|a| a.name.eq_ignore_ascii_case(maker))
+        .or_else(|| apps.iter().find(|a| a.name.to_ascii_lowercase().starts_with(&m)))
+        .or_else(|| apps.iter().find(|a| a.id.to_ascii_lowercase().contains(&m)))
+        .or_else(|| (m == "codex").then(|| apps.iter().find(|a| a.name.eq_ignore_ascii_case("ChatGPT"))).flatten())
+}
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     ui.card(r);
@@ -306,7 +314,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
     // The program of that service lends its icon, if it is here.
-    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&p.maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
+    let app = service_app(&st.apps, &p.maker);
     let icon = h.cut_left(22.0);
     match app {
         Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
