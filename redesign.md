@@ -16,7 +16,7 @@
 | 2 | Antigravity CLI 额度显示适配 | `3e390a5` | 保留中 | `crates/core/src/usage.rs`, `config.rs`, `crates/shell/src/jobs.rs`, `views/settings.rs`, `zh.txt`, `pl.txt` |
 | 3 | 切换应用时自动隐藏同屏其他窗口 | `7501a3d` | 保留中 | `crates/core/src/config.rs`, `crates/shell/src/acts.rs`, `state.rs`, `views/settings.rs`, `zh.txt`, `pl.txt` |
 | 4 | AI 额度面板 Codex 图标匹配增强 | `60d6592` | 保留中 | `crates/shell/src/views/widgets.rs` |
-| 5 | 0 延迟高优先级计划任务开机自启 | `4adfe6d` | 保留中 | `crates/shell/src/install.rs` |
+| 5 | 登录时优先启动并尽早接管任务栏 | `4adfe6d` + 本地适配 | 保留中 | `crates/shell/src/install.rs`, `main.rs`, `app.rs`, `crates/platform/src/taskbar.rs` |
 | 6 | 任务栏悬停预览恢复与最小化窗口缩略图 | 上游 `075b74c` + 本地适配 | 保留中 | `crates/compose/src/thumbs.rs`, `crates/shell/src/app.rs`, `overlay.rs`, `views/widgets.rs` |
 
 ---
@@ -77,9 +77,11 @@
 - **改动内容**：
   - `crates/shell/src/install.rs` 将 `autostart()` / `set_autostart()` 从仅读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 升级为优先注册 Windows 计划任务 `Smooth`：
     - `LogonTrigger`（0 延迟，绕过 Explorer 的 `StartupDelayInMSec`）
-    - `Priority = 4`（AboveNormal 启动优先级）
+    - [计划任务优先级](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings-priority) 从普通级 4 调整为高于普通的 2。任务传入 `--logon`，完成首次接管后将进程和主线程调回普通级。
     - `DisallowStartIfOnBatteries = false`、`ExecutionTimeLimit = PT0S`、`RunLevel = LeastPrivilege`（免管理员权限）
   - 开启时自动清理旧的 `HKCU\...\Run\Smooth` 避免重复启动；注册计划任务失败时自动回退到 `HKCU\Run`；关闭自启或卸载时同时清理计划任务与注册表项。
+  - 登录时启动守护进程、读取配置后，如果启用了替换任务栏，就在图形初始化期间异步保存并隐藏系统任务栏。Explorer 尚未创建任务栏时，等待创建通知或稍后重试。自启状态查询推迟到欢迎页或设置页。
+  - 登录任务与 Explorer 的执行顺序由 Windows 调度。核对任务目标路径仍有效，并在实际登录时检查系统任务栏是否短暂出现。
 - **上游对照点**：
   - 若上游改为计划任务或其他更快自启机制：验证开机速度后跟随上游，并手动检查系统计划任务 `Smooth` 与 `HKCU\...\Run\Smooth` 不重复残留。
 
@@ -109,6 +111,7 @@ cargo test -p smooth-core i18n::tests::plurals_and_dates
 cargo test -p smooth-core usage::tests::reads_antigravity
 cargo test -p smooth-core middle_click_keeps_the_old_default_and_remembers_the_choice
 cargo test -p smooth-shell others_to_hide_keeps_same_app_and_other_screens
+cargo test -p smooth-shell logon_starts
 cargo test -p smooth-shell everything_has_a_translation
 cargo test -p smooth-shell hover_ -- --include-ignored
 cargo test -p smooth-compose live_thumbnail_round_trip -- --ignored

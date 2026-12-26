@@ -136,6 +136,8 @@ pub struct Services {
 pub struct Run {
     /// Beside the Windows taskbar: no keys taken, nothing hidden.
     pub trial: bool,
+    /// Started by the user's logon task.
+    pub logon: bool,
     /// Never take the keyboard; for automatic checks.
     pub hands_off: bool,
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
@@ -230,6 +232,11 @@ impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
         let cfg = Config::load(&file("config.toml"));
+        // The crash guard is already running. Let the taskbar worker save
+        // Explorer's state and cover it while the graphics device starts.
+        if run.logon && !run.trial && cfg.general.replace_taskbar {
+            taskbar::hide();
+        }
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
@@ -244,7 +251,6 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
-        st.autostart = crate::install::autostart();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -316,6 +322,13 @@ impl App {
         a.windows();
         a.build()?;
         a.take_over();
+        if run.logon {
+            use windows::Win32::System::Threading::*;
+            unsafe {
+                let _ = SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+            }
+        }
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -569,7 +582,7 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
-            Tick::Cover => taskbar::cover(),
+            Tick::Cover => self.cover_taskbar(false),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -724,9 +737,7 @@ impl App {
             Ev::Power => self.power(),
             Ev::Explorer => {
                 // A new taskbar knows nothing about the old one, nor about our strips.
-                if !self.run.trial {
-                    taskbar::cover_again();
-                }
+                self.cover_taskbar(true);
                 for s in &mut self.screens {
                     s.forget_strip();
                 }
@@ -1194,6 +1205,19 @@ impl App {
         self.look_around();
     }
 
+    fn cover_taskbar(&self, explorer_started: bool) {
+        if self.run.trial || !self.st.cfg.general.replace_taskbar || self.failed >= GIVE_BACK {
+            return;
+        }
+        if !taskbar::hidden() {
+            taskbar::hide();
+        } else if explorer_started {
+            taskbar::cover_again();
+        } else {
+            taskbar::cover();
+        }
+    }
+
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
         let g = &self.st.cfg.general;
@@ -1581,6 +1605,7 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
+            What::Welcome(0) => self.st.autostart = crate::install::autostart(),
             What::Settings(_) => {
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {

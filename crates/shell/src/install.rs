@@ -73,11 +73,12 @@ fn task_xml(exe_path: &Path, user: &str) -> String {
     <RunOnlyIfIdle>false</RunOnlyIfIdle>
     <WakeToRun>false</WakeToRun>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>4</Priority>
+    <Priority>2</Priority>
   </Settings>
   <Actions Context="Author">
     <Exec>
       <Command>{exe_s}</Command>
+      <Arguments>--logon</Arguments>
     </Exec>
   </Actions>
 </Task>"#
@@ -368,4 +369,19 @@ pub fn claude_line() {
         out += &format!(" · {} {:.0}%{left}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);
     }
     println!("{out}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logon_starts_immediately_above_normal_without_elevation() {
+        let xml = task_xml(Path::new(r"C:\Local Apps\smooth.exe"), r"PC\User");
+        assert!(xml.contains("<LogonTrigger>") && !xml.contains("<Delay>"));
+        assert!(xml.contains("<Priority>2</Priority>"));
+        assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"));
+        assert!(xml.contains(r"<Command>C:\Local Apps\smooth.exe</Command>"));
+        assert!(xml.contains("<Arguments>--logon</Arguments>"));
+    }
 }
