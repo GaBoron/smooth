@@ -515,9 +515,10 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
         return;
     }
     ui.p.fill(shot, 9.0, ui.c.card);
-    if !w.minimized {
-        ui.out.thumbs.push((w.hwnd, shot));
-    } else if let Some(id) = ui.st.owner.get(&w.hwnd) {
+    // DWM retains the last frame of a minimized window. Keep the cover
+    // or icon underneath in case no thumbnail is available.
+    ui.out.thumbs.push((w.hwnd, shot));
+    if let Some(id) = ui.st.owner.get(&w.hwnd).filter(|_| w.minimized) {
         if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
             if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
                 let side = (shot.h - 16.0).min(104.0);
@@ -571,6 +572,32 @@ mod tests {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
         st
+    }
+
+    #[test]
+    #[ignore = "requires a Windows graphics device"]
+    fn hover_requests_visible_and_minimized_windows() -> windows::core::Result<()> {
+        use windows::Win32::System::WinRT::*;
+        unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
+        let _queue =
+            unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+        let gfx = smooth_compose::Gfx::new()?;
+        let mut st = example();
+        st.cfg.bar.hide_others = true;
+        st.owner.insert(2, "Player".into());
+        st.wins.push(Win { hwnd: 2, minimized: true, ..st.wins[0].clone() });
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920., h: 1080. };
+        let what = What::Windows("Player".into());
+        let (w, h) = size(&st, ctx, &what);
+        let mut shots = vec![];
+        gfx.offscreen(w as u32, h as u32, 1., |p| {
+            let mut ui = Ui::new(p, &st, ctx);
+            app_windows(&mut ui, "Player");
+            shots = ui.out.thumbs;
+        })?;
+        assert_eq!(shots.iter().map(|s| s.0).collect::<Vec<_>>(), [1, 2]);
+        assert!(shots[0].1.right() < shots[1].1.x && shots[1].1.h > 0.);
+        Ok(())
     }
 
     #[test]

@@ -17,6 +17,7 @@
 | 3 | 切换应用时自动隐藏同屏其他窗口 | `7501a3d` | 保留中 | `crates/core/src/config.rs`, `crates/shell/src/acts.rs`, `state.rs`, `views/settings.rs`, `zh.txt`, `pl.txt` |
 | 4 | AI 额度面板 Codex 图标匹配增强 | `60d6592` | 保留中 | `crates/shell/src/views/widgets.rs` |
 | 5 | 0 延迟高优先级计划任务开机自启 | `4adfe6d` | 保留中 | `crates/shell/src/install.rs` |
+| 6 | 任务栏悬停预览恢复与最小化窗口缩略图 | 上游 `075b74c` + 本地适配 | 保留中 | `crates/compose/src/thumbs.rs`, `crates/shell/src/app.rs`, `overlay.rs`, `views/widgets.rs` |
 
 ---
 
@@ -84,6 +85,14 @@
 
 ---
 
+### 6. 任务栏悬停预览
+
+- 移植上游 [#477](https://github.com/fursonek/smooth/pull/477)。同一组窗口刷新时保留首次显示时间，显示设备重置后重建预览，合成提交持续失败时改用普通 DWM 缩略图。
+- 本地适配让最小化窗口也请求 DWM 保存的最后一帧，包括“隐藏其他窗口”收起的应用。没有可用画面时保留图标或媒体封面。
+- 同步包含 `075b74c` 的上游版本时，沿用上游的恢复逻辑，单独核对最小化窗口与普通窗口混排的预览。桌面测试会短暂显示测试窗口并检查预览区域的像素。
+
+---
+
 ## 同步上游操作清单
 
 ```powershell
@@ -100,6 +109,8 @@ cargo test -p smooth-core usage::tests::reads_antigravity
 cargo test -p smooth-core middle_click_keeps_the_old_default_and_remembers_the_choice
 cargo test -p smooth-shell others_to_hide_keeps_same_app_and_other_screens
 cargo test -p smooth-shell everything_has_a_translation
+cargo test -p smooth-shell hover_requests -- --ignored
+cargo test -p smooth-compose live_thumbnail_round_trip -- --ignored
 
 # 4. 构建 release 并热更新本地运行程序
 C:\Users\GaBoron\Downloads\smooth.exe --quit
