@@ -1,6 +1,7 @@
 //! The keys the shell answers instead of Windows. The hook has a thread to itself: whatever the
 //! rest of the program does, typing stays immediate.
 use crate::Post;
+use smooth_core::config::Config;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
@@ -31,10 +32,10 @@ pub enum Key {
     Mute,
 }
 
-pub static WIN: AtomicBool = AtomicBool::new(false);
-pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
-pub static VOLUME: AtomicBool = AtomicBool::new(false);
-pub static CLIPS: AtomicBool = AtomicBool::new(false);
+static WIN: AtomicBool = AtomicBool::new(false);
+static ALT_TAB: AtomicBool = AtomicBool::new(false);
+static VOLUME: AtomicBool = AtomicBool::new(false);
+static CLIPS: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -74,12 +75,24 @@ struct Verdict {
     mask: bool,
     key: Option<Key>,
 }
+#[derive(Default)]
 struct On {
     win: bool,
     alt_tab: bool,
     volume: bool,
     clips: bool,
     switching: bool,
+}
+
+impl On {
+    fn from_config(cfg: &Config, game: bool) -> Self {
+        let g = &cfg.general;
+        Self { win: g.win_key, alt_tab: !game && g.alt_tab, volume: !game && g.media_keys, clips: !game && g.clips_key && cfg.feeds.clipboard, switching: false }
+    }
+
+    fn needed(&self) -> bool {
+        self.win || self.alt_tab || self.volume || self.clips
+    }
 }
 
 /// The modifiers as Windows sees them.
@@ -283,8 +296,20 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
-/// Install the hook. Does nothing if it is already there.
-pub fn start(post: Post<Key>) {
+/// Keep the same hook across game transitions so releases still follow their presses.
+pub fn configure(post: Post<Key>, cfg: &Config, game: bool) {
+    let on = On::from_config(cfg, game);
+    WIN.store(on.win, Relaxed);
+    ALT_TAB.store(on.alt_tab, Relaxed);
+    VOLUME.store(on.volume, Relaxed);
+    CLIPS.store(on.clips, Relaxed);
+    if game {
+        SWITCHING.store(false, Relaxed);
+    }
+    if !on.needed() {
+        stop();
+        return;
+    }
     if THREAD.load(Relaxed) != 0 {
         return;
     }
@@ -304,7 +329,7 @@ pub fn start(post: Post<Key>) {
     });
     let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
 }
-/// Remove the hook entirely, for example while a game runs.
+/// Remove the hook entirely.
 pub fn stop() {
     let t = THREAD.load(Relaxed);
     if t != 0 {
@@ -337,6 +362,28 @@ mod tests {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
         assert!(v.iter().all(|v| !v.swallow));
+    }
+    #[test]
+    fn game_keeps_start_and_quick_settings_on_the_first_press() {
+        let mut cfg = Config::default();
+        cfg.general.win_key = true;
+        let game = On::from_config(&cfg, true);
+        assert!(game.needed());
+        cfg.general.win_key = false;
+        assert!(!On::from_config(&cfg, true).needed());
+        let mut m = Machine::default();
+        let start = run(&mut m, &game, &[(LWIN, true), (LWIN, false)]);
+        assert_eq!(start[1], Verdict { mask: true, key: Some(Key::Win), ..Default::default() });
+
+        let quick = run(&mut m, &game, &[(VK_RWIN.0, true), (VK_A.0, true)]);
+        assert_eq!(quick[1], Verdict { swallow: true, key: Some(Key::Quick), ..Default::default() });
+        // The panel can take focus before either key is released.
+        let up = run(&mut m, &ALL, &[(VK_A.0, false), (VK_RWIN.0, false)]);
+        assert!(up[0].swallow);
+        assert_eq!(up[1], Verdict { mask: true, ..Default::default() });
+
+        let other = [(ALT, true), (TAB, true), (TAB, false), (ALT, false), (VK_VOLUME_UP.0, true), (LWIN, true), (VK_V.0, true), (VK_V.0, false), (LWIN, false)];
+        assert!(run(&mut m, &game, &other).iter().all(|v| *v == Verdict::default()));
     }
     #[test]
     fn windows_shortcuts_stay_with_windows() {
