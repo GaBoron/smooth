@@ -398,6 +398,8 @@ impl Overlay {
         };
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
+            let motion = panel_motion(motion, want.as_ref().map(|p| &p.what).or_else(|| slot.as_ref().map(|s| &s.what)));
+            let cx = Cx { motion, ..cx };
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
@@ -470,10 +472,7 @@ impl Overlay {
             (None, None) => {}
         }
         if self.cargo.is_some() {
-            self.thumbs_at = None;
-            self.thumbs_for.clear();
-            let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.show_pictures();
         }
 
         let k = self.scale;
@@ -529,8 +528,16 @@ impl Overlay {
             self.recover_thumbs();
         }
     }
-    /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand.
+    fn show_pictures(&mut self) {
+        self.thumbs_at = None;
+        self.thumbs_for.clear();
+        let list = self.wanted_pictures();
+        self.thumbs.show(&list, 9.0 * self.scale);
+    }
     fn pictures(&mut self, motion: Motion) {
+        if matches!(self.pop.as_ref().map(|s| &s.what), Some(What::Windows(_))) {
+            return self.show_pictures();
+        }
         let list = self.wanted_pictures();
         let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover() };
         match plan_thumbs(&list, self.thumbs.shows(&list), self.thumbs_at, &self.thumbs_for, Instant::now(), delay) {
@@ -857,10 +864,7 @@ impl Overlay {
             keep
         });
         if self.thumbs_at.is_some_and(|t| now >= t) {
-            self.thumbs_at = None;
-            self.thumbs_for.clear();
-            let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.show_pictures();
         }
         soon(self.thumbs_at);
         let panels = &self.panels;
@@ -899,6 +903,16 @@ impl Drop for Overlay {
     }
 }
 
+// DWM draws thumbnails at their final coordinates independently of the glass.
+// Keep the hover frame there from the start, including when changing apps.
+fn panel_motion(motion: Motion, what: Option<&What>) -> Motion {
+    if matches!(what, Some(What::Windows(_))) {
+        Motion { reduced: true, ..motion }
+    } else {
+        motion
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum ThumbPlan {
     Clear,
@@ -925,6 +939,14 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hover_frame_starts_at_the_thumbnail_position() {
+        let motion = Motion::default();
+        let hover = panel_motion(motion, Some(&What::Windows("Player".into())));
+        assert!(hover.popover().is_zero() && hover.content_in().is_zero());
+        assert!(hover.panel().is_none() && hover.follow().is_none());
+        assert!(!panel_motion(motion, Some(&What::Switcher)).popover().is_zero());
+    }
     #[test]
     fn refreshes_do_not_starve_pending_window_previews() {
         let t0 = Instant::now();
