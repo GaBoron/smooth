@@ -162,6 +162,8 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
+    /// Short startup retries when Antigravity CLI fails before network/proxy is ready.
+    antigravity_retries: u8,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
@@ -278,6 +280,7 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
+            antigravity_retries: 0,
             agents_at: None,
             hover: None,
             pointer: None,
@@ -1029,6 +1032,16 @@ impl App {
                 if st.accounts != accounts || st.found != found {
                     (st.accounts, st.found) = (accounts, found);
                     self.dirty |= topic::LIMITS;
+                }
+                if self.st.accounts.iter().any(|p| p.id == "antigravity") {
+                    self.antigravity_retries = 0;
+                } else if self.st.cfg.ai.antigravity
+                    && self.st.cfg.bar.order.contains(&Island::Ai)
+                    && self.antigravity_retries < 8
+                    && jobs::antigravity_available()
+                {
+                    self.antigravity_retries += 1;
+                    self.after(Tick::Limits, 15_000);
                 }
                 self.limits();
             }
@@ -2007,6 +2020,9 @@ impl App {
             self.after(Tick::Agents, 0);
         }
         if was.ai != now.ai {
+            if now.ai.antigravity && !was.ai.antigravity {
+                self.antigravity_retries = 0;
+            }
             self.after(Tick::Limits, 0);
         }
         if now.general.updates && !was.general.updates {

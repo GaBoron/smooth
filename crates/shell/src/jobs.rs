@@ -433,24 +433,72 @@ fn fetched(url: &str) -> String {
     kept.push((url.into(), Instant::now(), text.clone()));
     text
 }
+const ANTIGRAVITY_OK_TTL: Duration = Duration::from_secs(290);
+const ANTIGRAVITY_STALE_RETRY: Duration = Duration::from_secs(60);
+const ANTIGRAVITY_MISS_RETRY: Duration = Duration::from_secs(5);
+
+struct AntigravityCache {
+    at: Instant,
+    ttl: Duration,
+    plan: Option<Plan>,
+}
+
+impl AntigravityCache {
+    fn cached(&self, now: Instant) -> Option<Option<Plan>> {
+        (now.saturating_duration_since(self.at) < self.ttl).then(|| self.plan.clone())
+    }
+    fn record(prev: Option<Plan>, now: Instant, fresh: Option<Plan>, missing: bool) -> (Self, Option<Plan>) {
+        let (plan, ttl) = match (fresh, prev) {
+            (Some(plan), _) => (Some(plan), ANTIGRAVITY_OK_TTL),
+            (None, Some(old)) => (Some(old), ANTIGRAVITY_STALE_RETRY),
+            (None, None) => (None, if missing { ANTIGRAVITY_OK_TTL } else { ANTIGRAVITY_MISS_RETRY }),
+        };
+        (Self { at: now, ttl, plan: plan.clone() }, plan)
+    }
+}
+
+fn antigravity_exe() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"agy\bin\agy.exe")).filter(|p| p.is_file())
+}
+
+pub fn antigravity_available() -> bool {
+    antigravity_exe().is_some()
+}
+
 fn antigravity() -> Option<Plan> {
     use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    static KEPT: Mutex<Option<(Instant, Option<Plan>)>> = Mutex::new(None);
+    static KEPT: Mutex<Option<AntigravityCache>> = Mutex::new(None);
+    static BUSY: AtomicBool = AtomicBool::new(false);
     {
         let kept = KEPT.lock().unwrap();
-        if let Some((at, plan)) = kept.as_ref() {
-            if at.elapsed().as_secs() < 290 {
-                return plan.clone();
+        if let Some(entry) = kept.as_ref() {
+            if let Some(plan) = entry.cached(Instant::now()) {
+                return plan;
             }
         }
+        if BUSY.swap(true, SeqCst) {
+            return kept.as_ref().and_then(|e| e.plan.clone());
+        }
     }
-    let exe = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"agy\bin\agy.exe")).filter(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("agy"));
-    let out = std::process::Command::new(exe).args(["usage", "--json"]).creation_flags(CREATE_NO_WINDOW).output().ok();
-    let fresh = out.filter(|o| o.status.success()).and_then(|o| usage::antigravity(&String::from_utf8_lossy(&o.stdout), os::util::now()));
+    struct BusyGuard;
+    impl Drop for BusyGuard {
+        fn drop(&mut self) {
+            BUSY.store(false, SeqCst);
+        }
+    }
+    let _busy = BusyGuard;
+    let exe = antigravity_exe().unwrap_or_else(|| PathBuf::from("agy"));
+    let (fresh, missing) = match std::process::Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output() {
+        Ok(o) if o.status.success() => (usage::antigravity(&String::from_utf8_lossy(&o.stdout), os::util::now()), false),
+        Ok(_) => (None, false),
+        Err(e) => (None, e.kind() == std::io::ErrorKind::NotFound),
+    };
     let mut kept = KEPT.lock().unwrap();
-    let result = fresh.or_else(|| kept.as_ref().and_then(|(_, p)| p.clone()));
-    *kept = Some((Instant::now(), result.clone()));
+    let prev = kept.as_ref().and_then(|e| e.plan.clone());
+    let (entry, result) = AntigravityCache::record(prev, Instant::now(), fresh, missing);
+    *kept = Some(entry);
     result
 }
 fn codex() -> Option<Plan> {
@@ -503,4 +551,45 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_plan() -> Plan {
+        Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows: vec![], seen: 1, spare: 0 }
+    }
+
+    #[test]
+    fn antigravity_cache_retries_transient_boot_failures_quickly() {
+        let t0 = Instant::now();
+        let (entry, res) = AntigravityCache::record(None, t0, None, false);
+        assert_eq!(res, None);
+        assert_eq!(entry.cached(t0 + Duration::from_secs(4)), Some(None));
+        assert_eq!(entry.cached(t0 + Duration::from_secs(5)), None);
+    }
+
+    #[test]
+    fn antigravity_cache_backs_off_when_cli_missing() {
+        let t0 = Instant::now();
+        let (entry, res) = AntigravityCache::record(None, t0, None, true);
+        assert_eq!(res, None);
+        assert_eq!(entry.cached(t0 + Duration::from_secs(200)), Some(None));
+        assert_eq!(entry.cached(t0 + Duration::from_secs(290)), None);
+    }
+
+    #[test]
+    fn antigravity_cache_keeps_stale_plan_with_shorter_retry() {
+        let t0 = Instant::now();
+        let plan = sample_plan();
+        let (ok, res) = AntigravityCache::record(None, t0, Some(plan.clone()), false);
+        assert_eq!(res.as_ref(), Some(&plan));
+        assert_eq!(ok.cached(t0 + Duration::from_secs(200)), Some(Some(plan.clone())));
+
+        let (stale, res) = AntigravityCache::record(Some(plan.clone()), t0, None, false);
+        assert_eq!(res.as_ref(), Some(&plan));
+        assert_eq!(stale.cached(t0 + Duration::from_secs(59)), Some(Some(plan)));
+        assert_eq!(stale.cached(t0 + Duration::from_secs(60)), None);
+    }
 }

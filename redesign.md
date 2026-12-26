@@ -42,7 +42,7 @@
 
 - **改动内容**：
   - `crates/core/src/usage.rs` 新增 `usage::antigravity(json, seen)`，解析 `agy usage --json` 输出中的模型组（`Gemini Models` → `Gemini · 5h` / `Gemini · 7d`，`Claude and GPT models` → `Claude / GPT · 5h` / `Claude / GPT · 7d`）及重置时间，附带单测 `reads_antigravity`。
-  - `crates/shell/src/jobs.rs` 新增 `antigravity()`，后台静默调用 `%LOCALAPPDATA%\agy\bin\agy.exe usage --json`（`CREATE_NO_WINDOW`，5 分钟缓存，失败保留上次有效值），接入 `limits()`。
+  - `crates/shell/src/jobs.rs` 新增 `antigravity()`，后台静默调用 `%LOCALAPPDATA%\agy\bin\agy.exe usage --json`（`CREATE_NO_WINDOW`，成功缓存 5 分钟；开机网络/代理未就绪导致的瞬时失败仅短冷却 5 秒并避免并发堆积，存在上次有效值时保留旧值并在 60 秒后重试），接入 `limits()`；`crates/shell/src/app.rs` 在启动后若 Antigravity CLI 可用但尚未拉取到额度，自动按 15 秒间隔短重试最多 8 次。
   - `crates/core/src/config.rs` 新增 `[ai] antigravity = true`，`crates/shell/src/views/settings.rs`「设置 → AI 额度」新增 **Antigravity** 开关，并补齐中/波兰语翻译。
 - **外部依赖**：
   - 需本机已安装并登录官方 Antigravity CLI（`%LOCALAPPDATA%\agy\bin\agy.exe`）。
