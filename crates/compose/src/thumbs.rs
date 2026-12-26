@@ -1,6 +1,7 @@
 //! Live pictures of other windows, drawn by the window manager on top of everything else in ours.
 use smooth_shapes::{rect, Rect};
 use std::ffi::c_void;
+use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
@@ -46,6 +47,45 @@ impl Tree {
             }
         }
     }
+    // Sample the same cubic Bezier as glass::ease. DirectComposition takes
+    // seconds as its independent variable, not the Bezier parameter.
+    fn curve(&self, time: Duration, from: f32, to: f32) -> Result<IDCompositionAnimation> {
+        unsafe {
+            let a = self.dev.CreateAnimation()?;
+            let (mut prev, mut value) = (0., from);
+            for i in 1..=24 {
+                let u = i as f64 / 24.;
+                let v = 1. - u;
+                let x = u * (0.48 * v * v + 0.9 * u * v + u * u) * time.as_secs_f64();
+                let y = to + (from - to) * v.powi(3) as f32;
+                a.AddCubic(prev, value, (y - value) / (x - prev) as f32, 0., 0.)?;
+                (prev, value) = (x, y);
+            }
+            a.End(time.as_secs_f64(), to)?;
+            Ok(a)
+        }
+    }
+    fn pop(&self, center: (f32, f32), time: Duration, entering: bool) -> Result<()> {
+        unsafe {
+            let scale = self.dev.CreateScaleTransform()?;
+            scale.SetCenterX2(center.0)?;
+            scale.SetCenterY2(center.1)?;
+            let zoom = if entering { self.curve(time, 0.93, 1.)? } else { self.curve(time, 1., 0.96)? };
+            scale.SetScaleX(&zoom)?;
+            scale.SetScaleY(&zoom)?;
+            let group = self.dev.CreateEffectGroup()?;
+            let fade = if entering { self.curve(time, 0., 1.)? } else { self.curve(time, 1., 0.)? };
+            group.SetOpacity(&fade)?;
+            self.host.SetTransform(&scale)?;
+            self.host.SetEffect(&group)
+        }
+    }
+    fn reset_motion(&self) {
+        unsafe {
+            let _ = self.host.SetTransform(None::<&IDCompositionTransform>);
+            let _ = self.host.SetEffect(None::<&IDCompositionEffect>);
+        }
+    }
 }
 
 pub struct Thumbs {
@@ -54,6 +94,7 @@ pub struct Thumbs {
     shown: Vec<Pic>,
     /// The last list applied on the current tree, including windows DWM refused to register.
     wanted: Vec<(isize, Rect)>,
+    origin: Option<(f32, f32)>,
 }
 
 struct Pic {
@@ -93,7 +134,7 @@ fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -
 
 impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
-        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![] }
+        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![], origin: None }
     }
     /// Whether the composition device, if created, is still valid.
     pub fn healthy(&self) -> bool {
@@ -119,15 +160,32 @@ impl Thumbs {
     }
     /// Show exactly these windows at these places, in pixels of our window. Each is fitted inside its place.
     pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) {
+        self.present(list, radius, None);
+    }
+    pub fn present(&mut self, list: &[(isize, Rect)], radius: f32, entrance: Option<((f32, f32), Duration)>) {
+        if list.is_empty() {
+            return self.clear();
+        }
         if !self.healthy() {
             self.recover();
         }
-        if self.wanted == list {
+        if self.wanted == list && entrance.is_none() {
             return;
         }
         self.apply(list, radius, true);
         let mut rebuilt = false;
         loop {
+            if let Some(t) = &self.tree {
+                t.reset_motion();
+                self.origin = None;
+                if let Some((at, time)) = entrance.filter(|(_, time)| !time.is_zero()) {
+                    if t.pop(at, time, true).is_ok() {
+                        self.origin = Some(at);
+                    } else {
+                        t.reset_motion();
+                    }
+                }
+            }
             let ok = self.tree.as_ref().is_none_or(|t| unsafe { t.dev.Commit() }.is_ok());
             match after_commit(ok, rebuilt) {
                 Recovery::Done => break,
@@ -146,6 +204,14 @@ impl Thumbs {
         self.wanted.clear();
         self.wanted.extend_from_slice(list);
     }
+    pub fn dismiss(&mut self, time: Duration) -> bool {
+        let (Some(tree), Some(at)) = (&self.tree, self.origin.take()) else { return false };
+        if time.is_zero() || self.shown.is_empty() || self.shown.iter().any(|p| p.page.is_none()) {
+            return false;
+        }
+        self.wanted.clear();
+        tree.pop(at, time, false).and_then(|_| unsafe { tree.dev.Commit() }).is_ok()
+    }
     fn apply(&mut self, list: &[(isize, Rect)], radius: f32, rounded: bool) {
         let mut old = std::mem::take(&mut self.shown);
         for (source, at) in list {
@@ -163,6 +229,7 @@ impl Thumbs {
         }
     }
     pub fn clear(&mut self) {
+        self.origin = None;
         self.wanted.clear();
         if self.shown.is_empty() {
             if !self.healthy() {

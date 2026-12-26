@@ -397,38 +397,57 @@ impl Overlay {
             }
         };
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
+        let mut entrance = None;
         for (slot, want, anchor) in slots {
-            let motion = panel_motion(motion, want.as_ref().map(|p| &p.what).or_else(|| slot.as_ref().map(|s| &s.what)));
-            let cx = Cx { motion, ..cx };
-            match (slot.as_mut(), want) {
+            let hover = want.as_ref().is_some_and(|p| matches!(p.what, What::Windows(_)));
+            let opening = slot.as_ref().is_none() || hover && slot.as_ref().map(|s| &s.what) != want.as_ref().map(|p| &p.what);
+            // Animate the whole preview, not a second slide of the page underneath it.
+            let cx = Cx { motion: Motion { reduced: hover || motion.reduced, ..motion }, ..cx };
+            match (slot.as_mut(), want.as_ref()) {
                 (Some(s), Some(p)) => {
-                    let r = rect_of(&p);
-                    let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
+                    let r = rect_of(p);
+                    let jump = hover || matches!(p.what, What::Menu(_)) && s.what != p.what;
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| s.what == p.what).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
-                    let r = rect_of(&p);
+                    let r = rect_of(p);
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
-                    let at = match &p.what {
-                        What::Menu(_) => (p.from.x, p.from.y),
-                        _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
-                        _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
-                    };
-                    let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
-                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    let time = motion.popover().mul_f32(0.8);
+                    s.glass.pop_out(time)?;
+                    if matches!(s.what, What::Windows(_)) && self.cargo.is_none() && self.thumbs.dismiss(time) {
+                        self.thumbs_at = Some(Instant::now() + time);
+                        self.thumbs_for.clear();
+                    }
                     self.leaving.push((s, None));
                 }
                 (None, None) => {}
             }
+            if let (true, Some(s), Some(p)) = (opening, slot.as_ref(), want) {
+                let r = s.rect;
+                let at = match &p.what {
+                    What::Menu(_) => (p.from.x, p.from.y),
+                    _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
+                    _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
+                };
+                let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
+                let at = (at.0 * self.scale, at.1 * self.scale);
+                if hover {
+                    entrance = Some((at, time));
+                }
+                s.glass.pop_in(at, time)?;
+            }
         }
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
-        if self.cargo.is_none() {
+        if self.cargo.is_none() && self.pop.as_ref().is_some_and(|s| matches!(s.what, What::Windows(_))) {
+            self.thumbs_at = None;
+            self.thumbs_for.clear();
+            self.thumbs.present(&self.wanted_pictures(), 9.0 * self.scale, entrance);
+        } else if self.cargo.is_none() {
             self.pictures(motion);
         }
         self.mask(st);
@@ -535,10 +554,11 @@ impl Overlay {
         self.thumbs.show(&list, 9.0 * self.scale);
     }
     fn pictures(&mut self, motion: Motion) {
-        if matches!(self.pop.as_ref().map(|s| &s.what), Some(What::Windows(_))) {
-            return self.show_pictures();
-        }
         let list = self.wanted_pictures();
+        // A deadline with no incoming pictures belongs to the departing preview.
+        if list.is_empty() && self.thumbs_at.is_some() && self.thumbs_for.is_empty() {
+            return;
+        }
         let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover() };
         match plan_thumbs(&list, self.thumbs.shows(&list), self.thumbs_at, &self.thumbs_for, Instant::now(), delay) {
             ThumbPlan::Clear => {
@@ -903,16 +923,6 @@ impl Drop for Overlay {
     }
 }
 
-// DWM draws thumbnails at their final coordinates independently of the glass.
-// Keep the hover frame there from the start, including when changing apps.
-fn panel_motion(motion: Motion, what: Option<&What>) -> Motion {
-    if matches!(what, Some(What::Windows(_))) {
-        Motion { reduced: true, ..motion }
-    } else {
-        motion
-    }
-}
-
 #[derive(Debug, PartialEq)]
 enum ThumbPlan {
     Clear,
@@ -939,14 +949,6 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn hover_frame_starts_at_the_thumbnail_position() {
-        let motion = Motion::default();
-        let hover = panel_motion(motion, Some(&What::Windows("Player".into())));
-        assert!(hover.popover().is_zero() && hover.content_in().is_zero());
-        assert!(hover.panel().is_none() && hover.follow().is_none());
-        assert!(!panel_motion(motion, Some(&What::Switcher)).popover().is_zero());
-    }
     #[test]
     fn refreshes_do_not_starve_pending_window_previews() {
         let t0 = Instant::now();
