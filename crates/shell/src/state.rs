@@ -643,6 +643,18 @@ impl State {
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
+    /// Visible windows of other apps on the same screen as `target`, to minimise on switch.
+    pub fn others_to_hide(&self, id: &str, target: isize) -> Vec<isize> {
+        let Some(t) = self.wins.iter().find(|w| w.hwnd == target) else {
+            return vec![];
+        };
+        let (monitor, pid) = (t.monitor, t.pid);
+        self.wins
+            .iter()
+            .filter(|w| w.hwnd != target && !w.minimized && w.monitor == monitor && self.owner.get(&w.hwnd).map(String::as_str) != Some(id) && (pid == 0 || w.pid != pid))
+            .map(|w| w.hwnd)
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -670,6 +682,22 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn others_to_hide_keeps_same_app_and_other_screens() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, locale: smooth_core::i18n::Locale::En, accent: None });
+        for (hwnd, id, pid, minimized, monitor) in [
+            (1, "a", 100, false, 1), // target
+            (2, "a", 100, false, 1), // same app
+            (3, "c", 100, false, 1), // same pid
+            (4, "b", 200, false, 1), // other app, same screen -> hide
+            (5, "b", 200, true, 1),  // already minimized -> skip
+            (6, "d", 300, false, 2), // other screen -> skip
+        ] {
+            st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid, minimized, monitor });
+            st.owner.insert(hwnd, id.into());
+        }
+        assert_eq!(st.others_to_hide("a", 1), vec![4]);
     }
     #[test]
     fn a_holiday_lasts_all_day() {

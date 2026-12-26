@@ -422,15 +422,26 @@ impl App {
                 wins::minimize(w[i]);
             }
             Some(_) => {
+                let target = *w.last().unwrap();
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                wins::activate(target);
+                if self.st.cfg.bar.hide_others {
+                    for h in self.st.others_to_hide(id, target) {
+                        wins::minimize(h);
+                    }
+                }
             }
             None => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
                 wins::activate(first);
+                if self.st.cfg.bar.hide_others {
+                    for h in self.st.others_to_hide(id, first) {
+                        wins::minimize(h);
+                    }
+                }
             }
         }
     }
