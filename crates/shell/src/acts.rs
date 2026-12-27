@@ -344,6 +344,13 @@ impl App {
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
             }),
+            Act::SortPrograms(by) => {
+                self.st.sort_programs(by);
+                if let Some(screen) = self.screens.iter_mut().find(|s| s.m.id == at.monitor) {
+                    let _ = screen.with(&self.st, self.motion, at.slot, |cx, s| s.page.scroll(cx, &s.what, f32::NEG_INFINITY));
+                }
+                self.dirty |= topic::STATS;
+            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;

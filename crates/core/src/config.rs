@@ -95,7 +95,7 @@ pub enum Island {
     Status,
     Pill,
     Apps,
-    Memory,
+    #[serde(alias = "memory")]
     Cpu,
     Disk,
     Network,
@@ -108,21 +108,8 @@ pub enum Island {
 }
 
 impl Island {
-    pub const ALL: &'static [Island] = &[
-        Island::Status,
-        Island::Pill,
-        Island::Apps,
-        Island::Memory,
-        Island::Cpu,
-        Island::Disk,
-        Island::Network,
-        Island::Ai,
-        Island::Github,
-        Island::ScreenTime,
-        Island::Wallpaper,
-        Island::Tray,
-        Island::ShowDesktop,
-    ];
+    pub const ALL: &'static [Island] =
+        &[Island::Status, Island::Pill, Island::Apps, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray, Island::ShowDesktop];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -342,7 +329,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -511,6 +498,19 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
+    #[test]
+    fn legacy_resource_islands_share_the_first_enabled_position() {
+        let c = Config::parse(
+            r#"[bar]
+order = ["status", "memory", "pill", "cpu", "apps"]"#,
+        );
+        assert_eq!(c.bar.order, [Island::Status, Island::Cpu, Island::Pill, Island::Apps]);
+        let c = Config::parse(
+            r#"[bar]
+order = ["status", "pill", "apps"]"#,
+        );
+        assert!(!c.bar.order.contains(&Island::Cpu));
+    }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");

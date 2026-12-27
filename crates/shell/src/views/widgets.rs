@@ -11,7 +11,7 @@ use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
-const TOP: usize = 6;
+const PROGRAM_ROW: f32 = 38.0;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
@@ -27,7 +27,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Cpu => (446.0, (PAD * 2.0 + 116.0 + 6.0 * PROGRAM_ROW).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
@@ -68,27 +68,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
-        Island::Memory => {
-            let s = &st.stats;
-            let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
-            title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
-            big(ui, &mut a, v, tr("in use"));
-            top(ui, a, true);
-        }
-        Island::Cpu => {
-            title(ui, &mut a, tr("Processor"), "");
-            let mut r = a.cut_top(80.0);
-            a.cut_top(12.0);
-            ui.card(r);
-            r = r.inset(14.0, 12.0);
-            ui.text(&percent(st.stats.cpu), r.cut_left(86.0), 26.0, 600, c.text);
-            let mut h: Vec<f32> = st.cpu.iter().copied().collect();
-            while h.len() < 60 {
-                h.insert(0, 0.0);
-            }
-            ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
-            top(ui, a, false);
-        }
+        Island::Cpu => resources(ui, a),
         Island::Network => {
             title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
             let r = a.cut_top(138.0);
@@ -161,34 +141,63 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
-fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
-    let c = ui.c;
-    let r = a.cut_top(80.0);
-    a.cut_top(12.0);
-    ui.card(r);
-    let mut q = r.inset(16.0, 0.0);
-    let ring = q.cut_left(56.0);
-    ui.p.ring(ring.cx(), ring.cy(), 24.0, 6.0, v, load_color(&c, v), c.track);
-    q.cut_left(16.0);
-    ui.text(&percent(v), rect(q.x, q.cy() - 25.0, q.w, 32.0), 26.0, 600, c.text);
-    ui.text(what, rect(q.x, q.cy() + 7.0, q.w, 18.0), 12.5, 400, c.dim);
-}
-
 /// Small loads with a digit after the point, or everything would be 0%.
 fn share(v: f32) -> String {
     let p = v * 100.0;
     let s = if p < 9.95 { format!("{p:.1}") } else { format!("{p:.0}") };
     smooth_core::i18n::percent(if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
 }
-fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
+fn resources(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    ui.text(if memory { tr("Takes the most memory") } else { tr("Works the hardest") }, a.cut_top(28.0), 12.5, 600, c.dim);
-    a.cut_top(6.0);
-    for p in st.top.iter().take(TOP) {
-        let mut r = a.cut_top(38.0);
+    let metrics = [(Resource::Cpu, "CPU"), (Resource::Gpu, "GPU"), (Resource::Ram, "RAM")];
+    let cards = a.cut_top(78.0).columns(3, 8.0);
+    let mut header = a.cut_top(38.0);
+    header.cut_right(9.0);
+    let ram = header.cut_right(88.0);
+    let gpu = header.cut_right(68.0);
+    let cpu = header.cut_right(68.0);
+    for (i, (((by, label), text), r)) in metrics.into_iter().zip(usage(st)).zip(cards).enumerate() {
+        let selected = st.sort_programs_by == by;
+        ui.card(r);
+        if selected {
+            ui.p.stroke(r, 16.0, 1.4, c.accent);
+        }
+        let mut graph = r.inset(12.0, 10.0);
+        let line = graph.cut_top(20.0);
+        ui.text(label, line, 12.5, 600, c.dim);
+        ui.right(&text, line, 14.0, 600, c.text);
+        graph.cut_top(6.0);
+        let mut values: Vec<_> = st.loads.iter().rev().take(30).map_while(|row| row[i]).collect();
+        if let Some(&current) = values.first() {
+            graph.cut_left(graph.w * (30 - values.len()) as f32 / 29.0);
+            values.reverse();
+            ui.p.chart(graph, &values, 1.7, load_color(&c, current), true);
+        }
+        ui.spot(r, &format!("{label} {text}"), 16.0, Act::SortPrograms(by)).role = Role::Radio(selected);
+        let column = [cpu, gpu, ram][i];
+        ui.right(label, column, 12.0, 600, if selected { c.accent } else { c.dim });
+        ui.spot(column, label, 8.0, Act::SortPrograms(by)).role = Role::Radio(selected);
+    }
+    ui.text(tr("Apps"), header, 12.0, 600, c.dim);
+    if !st.programs.is_empty() {
+        ui.out.body = Some((a, st.programs.len() as f32 * PROGRAM_ROW));
+    }
+}
+
+fn programs(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    for p in &st.programs {
+        let mut r = a.cut_top(PROGRAM_ROW);
+        if !ui.p.sees(r) {
+            continue;
+        }
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
-        ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(74.0), 12.5, 600, c.text);
+        r.cut_right(9.0);
+        ui.right(&bytes(p.memory), r.cut_right(88.0), 12.5, 600, c.text);
+        let gpu = if st.stats.gpu.is_some() { share(p.gpu) } else { "—".into() };
+        ui.right(&gpu, r.cut_right(68.0), 12.5, 600, c.text);
+        ui.right(&share(p.cpu), r.cut_right(68.0), 12.5, 600, c.text);
         ui.text(&st.app_name(&p.exe), r, 13.0, 400, c.text);
     }
 }
@@ -527,6 +536,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Cpu) {
+        return programs(ui, a);
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {

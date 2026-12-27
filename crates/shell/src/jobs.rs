@@ -198,10 +198,11 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
 pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
-    pub top: Option<bool>,
+    pub gpu: bool,
+    pub top: bool,
 }
 
-/// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
+/// Collect process rankings only while the resource panel is open.
 pub fn stats(link: &Link) -> Sender<StatsAsk> {
     let (tx, rx) = channel::<StatsAsk>();
     let link = link.clone();
@@ -211,13 +212,12 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
-            let now = s.sample(ask.disks, ask.disk_activity);
-            let list = match ask.top {
-                Some(m) => Some(s.top(6, m)),
-                None => {
-                    s.clear_top();
-                    None
-                }
+            let now = s.sample(ask.disks, ask.disk_activity, ask.gpu);
+            let list = if ask.top {
+                Some(s.programs())
+            } else {
+                s.clear_top();
+                None
             };
             link.send(Msg::Stats(now, list));
         }

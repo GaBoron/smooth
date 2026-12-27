@@ -78,13 +78,13 @@ fn main() {
             }
             "stats" => {
                 let mut s = stats::Sampler::default();
-                s.sample(true, true);
-                s.top(5, false);
+                s.sample(true, true, true);
+                s.programs();
                 wait(500);
                 let t = Instant::now();
-                println!("{:?} in {:?}", s.sample(true, true), t.elapsed());
+                println!("{:?} in {:?}", s.sample(true, true, true), t.elapsed());
                 let t = Instant::now();
-                println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
+                println!("{:#?} in {:?}", s.programs().into_iter().take(4).collect::<Vec<_>>(), t.elapsed());
             }
             "clip" => println!(
                 "{}",

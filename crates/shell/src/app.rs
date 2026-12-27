@@ -508,13 +508,13 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
+        let measured = |i: &Island| matches!(i, Island::Cpu | Island::Disk | Island::Network);
         let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
                 Tick::Stats,
-                if self.st.cpu.len() < 2 {
+                if self.st.loads.len() < 2 {
                     250
                 } else if widget.is_some() {
                     1000
@@ -584,11 +584,8 @@ impl App {
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
-                    top: match widget {
-                        Some(Island::Memory) => Some(true),
-                        Some(Island::Cpu) => Some(false),
-                        _ => None,
-                    },
+                    gpu: widget == Some(Island::Cpu) || bar && self.st.cfg.bar.order.contains(&Island::Cpu),
+                    top: widget == Some(Island::Cpu),
                 };
                 let _ = self.to.stats.send(ask);
             }
@@ -1018,17 +1015,18 @@ impl App {
                 }
             }
             Msg::Stats(s, top) => {
-                st.cpu.push_back(s.cpu);
-                st.traffic.push_back((s.down as f32, s.up as f32));
-                while st.cpu.len() > 60 {
-                    st.cpu.pop_front();
+                st.loads.push_back(Resource::values(&s));
+                if st.loads.len() > 60 {
+                    st.loads.pop_front();
                 }
+                st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.traffic.len() > 60 {
                     st.traffic.pop_front();
                 }
                 st.stats = s;
                 if let Some(t) = top {
-                    st.top = t;
+                    st.programs = t;
+                    st.sort_programs(st.sort_programs_by);
                 }
                 self.dirty |= topic::STATS;
             }
@@ -1756,8 +1754,8 @@ impl App {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
-            What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
-                self.st.top.clear();
+            What::Widget(Island::Cpu | Island::Disk | Island::Network) => {
+                self.st.programs.clear();
                 self.later(Tick::Stats, 0);
             }
             What::Welcome(0) => self.st.autostart = crate::install::autostart(),

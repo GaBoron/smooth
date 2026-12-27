@@ -148,6 +148,27 @@ pub enum Claude {
     Code,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Resource {
+    Cpu,
+    Gpu,
+    Ram,
+}
+
+impl Resource {
+    pub fn value(self, stats: &os::stats::Stats) -> Option<f32> {
+        match self {
+            Self::Cpu => Some(stats.cpu),
+            Self::Gpu => stats.gpu,
+            Self::Ram => (stats.mem_total > 0).then(|| stats.mem_used as f32 / stats.mem_total as f32),
+        }
+    }
+
+    pub fn values(stats: &os::stats::Stats) -> [Option<f32>; 3] {
+        [Self::Cpu, Self::Gpu, Self::Ram].map(|r| r.value(stats))
+    }
+}
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
@@ -218,6 +239,7 @@ pub enum Act {
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
+    SortPrograms(Resource),
     ScreenDay(i64),
     Url(String),
     Reveal(String),
@@ -384,9 +406,10 @@ pub struct State {
     pub in_use: os::privacy::InUse,
 
     pub stats: os::stats::Stats,
-    pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
-    pub top: Vec<os::stats::Process>,
+    pub loads: VecDeque<[Option<f32>; 3]>,
+    pub programs: Vec<os::stats::Process>,
+    pub sort_programs_by: Resource,
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
@@ -473,9 +496,10 @@ impl State {
             plans: vec![],
             in_use: Default::default(),
             stats: Default::default(),
-            cpu: Default::default(),
             traffic: Default::default(),
-            top: vec![],
+            loads: Default::default(),
+            programs: vec![],
+            sort_programs_by: Resource::Cpu,
             notes: vec![],
             notes_denied: false,
             toast: None,
@@ -516,6 +540,18 @@ impl State {
             autostart: false,
         }
     }
+    pub fn sort_programs(&mut self, by: Resource) {
+        self.sort_programs_by = by;
+        self.programs.sort_by(|a, b| {
+            let order = match by {
+                Resource::Cpu => b.cpu.total_cmp(&a.cpu),
+                Resource::Gpu => b.gpu.total_cmp(&a.gpu),
+                Resource::Ram => b.memory.cmp(&a.memory),
+            };
+            order.then(b.memory.cmp(&a.memory)).then_with(|| a.exe.cmp(&b.exe))
+        });
+    }
+
     pub fn today(&self) -> Date {
         Date::of(self.now)
     }
@@ -676,6 +712,16 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn programs_rank_by_the_selected_resource() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let app = |name: &str, cpu, gpu, memory| os::stats::Process { exe: name.into(), cpu, gpu, memory };
+        st.programs = vec![app("editor", 0.1, 0.0, 90), app("game", 0.2, 0.8, 50), app("compiler", 0.6, 0.0, 30)];
+        for (by, first) in [(Resource::Gpu, "game"), (Resource::Cpu, "compiler"), (Resource::Ram, "editor")] {
+            st.sort_programs(by);
+            assert_eq!(st.programs[0].exe, first);
+        }
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

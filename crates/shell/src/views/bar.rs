@@ -89,8 +89,10 @@ pub fn draw(ui: &mut Ui, i: Island) {
 fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
-        Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
-        Island::Cpu => percent(s.cpu),
+        Island::Cpu => {
+            let [cpu, gpu, ram] = usage(st);
+            format!("CPU {cpu}, GPU {gpu}, {} {ram}", tr("Memory"))
+        }
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
@@ -131,8 +133,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
-        Island::Memory => w("Memory"),
-        Island::Cpu => w("Processor"),
+        Island::Cpu => w(super::settings::island_name(i)),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
@@ -180,6 +181,21 @@ pub fn limit(ai: &Ai, used: f32) -> String {
 }
 pub fn speed(v: f64) -> String {
     format!("{}{}", bytes(v as u64), tr("/s"))
+}
+
+pub(super) fn usage(st: &State) -> [String; 3] {
+    Resource::values(&st.stats).map(|v| v.map(percent).unwrap_or_else(|| "—".into()))
+}
+
+fn gpu_icon(ui: &mut Ui, r: Rect) {
+    let c = ui.c.dim;
+    let card = r.center(14.0, 9.0);
+    ui.p.stroke(card, 1.5, 1.1, c);
+    for x in [card.cx() - 3.1, card.cx() + 3.1] {
+        ui.p.stroke(rect(x - 2.0, card.cy() - 2.0, 4.0, 4.0), 2.0, 1.0, c);
+    }
+    ui.p.fill(rect(card.x - 0.5, card.y - 1.7, 1.1, 12.4), 0.5, c);
+    ui.p.fill(rect(card.x + 2.5, card.y + 9.0, 7.0, 1.8), 0.4, c);
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
@@ -323,28 +339,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     }
     f.gap(10.0);
     match i {
-        Island::Memory => {
-            let s = &st.stats;
-            let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
-            gauge(f, v, g::MEMORY);
-            f.gap(8.0);
-            f.sized(&percent(v), "88%", 13.0, 600, c.text);
-            f.gap(6.0);
-            f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
-        }
         Island::Cpu => {
-            let v = st.stats.cpu;
+            let [cpu, gpu, ram] = usage(st);
+            let width = percent(1.0);
             f.icon(g::CPU, 15.0, c.dim);
-            f.gap(7.0);
-            f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            f.gap(5.0);
+            f.sized(&cpu, &width, 13.0, 600, c.text);
             f.gap(8.0);
-            f.add(52.0, |ui, r| {
-                let mut h: Vec<f32> = st.cpu.iter().copied().collect();
-                while h.len() < 30 {
-                    h.insert(0, 0.0);
-                }
-                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
-            });
+            f.add(17.0, |ui, r| gpu_icon(ui, r));
+            f.gap(5.0);
+            f.sized(&gpu, &width, 13.0, 600, c.text);
+            f.gap(8.0);
+            f.icon(g::MEMORY, 15.0, c.dim);
+            f.gap(5.0);
+            f.sized(&ram, &width, 13.0, 600, c.text);
         }
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();
