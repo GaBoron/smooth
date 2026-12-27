@@ -68,10 +68,22 @@
 
 ---
 
+### 6. CPU、GPU 和内存用量（`2b1dd61`、`ab017ea`、`fee0f15`）
+
+- **任务栏**只显示 CPU、GPU、内存图标和使用率。GPU 使用手绘双风扇显卡图标。设置中保留一个开关。旧配置中的 `memory` 和 `cpu` 合并到两者首次出现的位置，两项都关闭时保持关闭。离线渲染和演示影片布局也使用合并后的组件。
+- **展开面板**保留三项用量波形。程序列表按可执行文件路径合并进程，每行显示 CPU、GPU 使用率和进程私有内存。点击波形卡片或表头按对应列降序排列。表头文字、悬停框与各列数值共用中心线。
+- **切换与刷新**按 CPU、GPU、RAM 的顺序左右滑动选中框和列表，切换后从榜首开始。自动刷新时保留滚动位置，按可执行文件路径跟踪每一行。名次变化时，图标、名称和数值一起从原位置滑到新位置，按新排名依次启动。下降的行在交叉时短暂变淡，名次不变的行原地更新。关闭 Windows 动画效果后直接切换。
+- **采样**由 `crates/platform/src/stats/gpu.rs` 读取 Windows GPU Engine 性能计数器。整机和单个程序分别按显卡和引擎汇总进程负载，取各自最忙引擎的使用率。首次采样或计数器不可用时显示“—”。仅展开面板时枚举进程，无法读取路径的进程不列入程序表。
+- **上游对照**同步时核对 `crates/core/src/config.rs` 的旧配置兼容、`crates/shell/src/views/` 的组件布局和 `surface/ranking.rs` 的逐行动画。实机检查快速切换排序、滚动后刷新及关闭动画时的表现。
+
+---
+
 ## 验证
 
 ```powershell
 cargo test --workspace
+cargo test -p smooth-platform --lib live_gpu_usage -- --ignored --nocapture
+cargo test -p smooth-shell programs_keep_their_visual -- --ignored
 cargo test -p smooth-shell hover_ -- --include-ignored
 cargo test -p smooth-compose live_thumbnail_round_trip -- --ignored
 cargo build -p smooth-shell --release
