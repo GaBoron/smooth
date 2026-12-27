@@ -5,7 +5,7 @@ use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Karaoke, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
@@ -255,6 +255,7 @@ pub struct Page {
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
+    karaoke: Option<(Rect, u64, Karaoke)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
@@ -284,6 +285,7 @@ impl Page {
             caret: None,
             wave: None,
             marquee: None,
+            karaoke: None,
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
@@ -438,6 +440,24 @@ impl Page {
             }
             None => {
                 if let Some(m) = self.marquee.take() {
+                    self.drop_part(&m.2.visual);
+                }
+            }
+        }
+        match self.out.karaoke.clone() {
+            Some((r, spec)) => {
+                let r = px(r, k);
+                if self.karaoke.as_ref().is_none_or(|m| m.0 != r || m.1 != spec.key) {
+                    if let Some(m) = self.karaoke.take() {
+                        self.drop_part(&m.2.visual);
+                    }
+                    let m = Karaoke::new(cx.gfx, r, k, &spec)?;
+                    kids.InsertAtTop(&m.visual)?;
+                    self.karaoke = Some((r, spec.key, m));
+                }
+            }
+            None => {
+                if let Some(m) = self.karaoke.take() {
                     self.drop_part(&m.2.visual);
                 }
             }

@@ -307,3 +307,134 @@ impl Lens {
         self.props.StartAnimation(h!("k"), &a)
     }
 }
+
+/// Specification for a word-by-word karaoke lyric line animated on the compositor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KaraokeSpec {
+    /// Identity key (line index, sync generation, theme) to avoid recreating on unrelated repaints.
+    pub key: u64,
+    pub text: String,
+    pub style: TextStyle,
+    pub highlight: Color,
+    /// Initial highlight X in logical pixels at `t = 0`.
+    pub start_x: f32,
+    /// Remaining `(time_secs, target_x_logical_px)` keyframes from `t = 0` onward.
+    pub keyframes: Vec<(f32, f32)>,
+    pub playing: bool,
+}
+
+/// Word-by-word karaoke text sweep driven by Windows.UI.Composition keyframes.
+pub struct Karaoke {
+    pub visual: ContainerVisual,
+    _base: Layer,
+    _lit: Layer,
+}
+
+impl Karaoke {
+    pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, spec: &KaraokeSpec) -> Result<Karaoke> {
+        let c = &gfx.compositor;
+        let (view_w, view_h) = ((r.w / scale).max(1.0), (r.h / scale).max(1.0));
+        let text_w = gfx.shared.measure(&spec.text, spec.style.size, spec.style.weight, None).0.ceil() + 2.0;
+        let layer_w = text_w.max(view_w);
+
+        let base = gfx.layer()?;
+        base.paint(layer_w, view_h, scale, |p| {
+            p.text(&spec.text, rect(0.0, 0.0, layer_w, view_h), spec.style);
+        })?;
+
+        let lit_style = TextStyle { color: spec.highlight, ..spec.style };
+        let lit_layer = gfx.layer()?;
+        lit_layer.paint(layer_w, view_h, scale, |p| {
+            p.text(&spec.text, rect(0.0, 0.0, layer_w, view_h), lit_style);
+        })?;
+
+        let feather = (12.0 * scale).max(2.0);
+        let mask_grad = c.CreateLinearGradientBrush()?;
+        mask_grad.SetMappingMode(CompositionMappingMode::Absolute)?;
+        mask_grad.SetStartPoint(v2(0.0, 0.0))?;
+        mask_grad.SetEndPoint(v2(feather, 0.0))?;
+        let s0 = c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(Color::WHITE))?;
+        let s1 = c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(Color::WHITE.alpha(0.0)))?;
+        mask_grad.ColorStops()?.Append(&s0)?;
+        mask_grad.ColorStops()?.Append(&s1)?;
+
+        let sweep_offset = |x_logical: f32| -> f32 {
+            if text_w <= 0.0 {
+                0.0
+            } else {
+                let frac = (x_logical / text_w).clamp(0.0, 1.0);
+                -feather + frac * (text_w * scale + feather)
+            }
+        };
+        let max_scroll = ((text_w - view_w) * scale).max(0.0);
+        let scroll_offset = |x_logical: f32| -> f32 {
+            if max_scroll <= 0.5 {
+                0.0
+            } else {
+                -((x_logical * scale - r.w * 0.45).clamp(0.0, max_scroll))
+            }
+        };
+
+        let init_sweep = sweep_offset(spec.start_x);
+        let init_scroll = scroll_offset(spec.start_x);
+        mask_grad.SetOffset(v2(init_sweep, 0.0))?;
+
+        let mask_brush = c.CreateMaskBrush()?;
+        mask_brush.SetSource(lit_layer.brush())?;
+        mask_brush.SetMask(&mask_grad)?;
+
+        let lit_visual = c.CreateSpriteVisual()?;
+        lit_visual.SetSize(v2(layer_w * scale, r.h))?;
+        lit_visual.SetBrush(&mask_brush)?;
+
+        let track = c.CreateContainerVisual()?;
+        track.SetSize(v2(layer_w * scale, r.h))?;
+        track.SetOffset(v3(init_scroll, 0.0))?;
+        track.Children()?.InsertAtBottom(&base.visual)?;
+        track.Children()?.InsertAtTop(&lit_visual)?;
+
+        if spec.playing && !spec.keyframes.is_empty() {
+            let total = spec.keyframes.last().map(|k| k.0).unwrap_or(0.0);
+            if total > 0.005 {
+                let linear = c.CreateLinearEasingFunction()?;
+                let sweep_anim = c.CreateScalarKeyFrameAnimation()?;
+                sweep_anim.InsertKeyFrame(0.0, init_sweep)?;
+                let scroll_anim = if max_scroll > 0.5 {
+                    let a = c.CreateScalarKeyFrameAnimation()?;
+                    a.InsertKeyFrame(0.0, init_scroll)?;
+                    Some(a)
+                } else {
+                    None
+                };
+                let mut last_norm = 0.0f32;
+                for &(t, x) in &spec.keyframes {
+                    let norm = (t / total).clamp(0.0, 1.0);
+                    if norm <= last_norm + 1e-5 && norm < 1.0 {
+                        continue;
+                    }
+                    let norm = if norm <= last_norm { (last_norm + 1e-4).min(1.0) } else { norm };
+                    last_norm = norm;
+                    sweep_anim.InsertKeyFrameWithEasingFunction(norm, sweep_offset(x), &linear)?;
+                    if let Some(sa) = &scroll_anim {
+                        sa.InsertKeyFrameWithEasingFunction(norm, scroll_offset(x), &linear)?;
+                    }
+                }
+                let dur = span(Duration::from_secs_f32(total));
+                sweep_anim.SetDuration(dur)?;
+                mask_grad.StartAnimation(h!("Offset.X"), &sweep_anim)?;
+                if let Some(sa) = scroll_anim {
+                    sa.SetDuration(dur)?;
+                    track.StartAnimation(h!("Offset.X"), &sa)?;
+                }
+            }
+        }
+
+        let visual = c.CreateContainerVisual()?;
+        visual.SetSize(v2(r.w, r.h))?;
+        visual.SetOffset(v3(r.x, r.y))?;
+        visual.SetClip(&c.CreateInsetClip()?)?;
+        visual.Children()?.InsertAtTop(&track)?;
+
+        Ok(Karaoke { visual, _base: base, _lit: lit_layer })
+    }
+}

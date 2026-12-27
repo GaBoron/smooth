@@ -168,6 +168,8 @@ pub struct Out {
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
+    /// Word-by-word karaoke lyric line swept on the compositor.
+    pub karaoke: Option<(Rect, smooth_compose::parts::KaraokeSpec)>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
 }

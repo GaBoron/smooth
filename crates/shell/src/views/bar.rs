@@ -130,7 +130,14 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Media => {
+                let label = st
+                    .track
+                    .as_ref()
+                    .map(|t| format!("{} – {}", t.title, t.artist))
+                    .or_else(|| st.spw.active.then(|| format!("{} – {}", st.spw.title, st.spw.artist)))?;
+                (label, Act::Toggle(What::Home))
+            }
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Cpu => w(super::settings::island_name(i)),
@@ -597,29 +604,69 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
         Pill::Media => {
-            let Some(t) = &st.track else { return };
+            let (title_text, artist_text, app_id) = match &st.track {
+                Some(t) => (t.title.as_str(), t.artist.as_str(), Some(t.app.as_str())),
+                None if st.spw.active => (st.spw.title.as_str(), st.spw.artist.as_str(), None),
+                None => return,
+            };
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
-                match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
+                match (&st.cover, app_id) {
+                    (Some(k), _) => ui.p.image(&k.1, r, 9.0, 1.0),
+                    (None, Some(app)) => ui.picture(&IconRef::App(app.to_owned()), r),
+                    (None, None) => ui.p.icon(g::HEADPHONES, r, 16.0, c.accent),
                 }
             });
             f.gap(10.0);
-            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            let lyrics_on = st.spw_lyrics_active();
+            let shown = if lyrics_on {
+                250.0
+            } else {
+                let w = f.sh.measure(title_text, 13.0, 600, None).0.max(f.sh.measure(artist_text, 11.5, 400, None).0).ceil() + 2.0;
+                w.clamp(60.0, 210.0)
+            };
             f.add(shown, |ui, r| {
-                let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+                let now_ms = State::epoch_ms();
+                if lyrics_on {
+                    if let Some((line_idx, line, lyric_t)) = st.spw.active_line(now_ms) {
+                        let top = rect(r.x, 6.0, r.w, 18.0);
+                        let sub = rect(r.x, 23.0, r.w, 16.0);
+                        if !line.words.is_empty() {
+                            let spec = build_karaoke_spec(ui.p.shared(), &st.spw, line_idx, line, lyric_t, c);
+                            ui.out.karaoke = Some((top, spec));
+                        } else {
+                            let full = ui.p.measure(&line.text, 13.0, 600);
+                            let style = Ui::style(13.0, 600, c.text, Align::Left);
+                            if full > top.w && st.cfg.look.marquee && st.look.animations {
+                                ui.out.marquee = Some((top, line.text.clone(), style));
+                            } else {
+                                ui.p.text(&line.text, top, style);
+                            }
+                        }
+                        if let Some(tr_text) = &line.translation {
+                            ui.text(tr_text, sub, 11.5, 400, c.dim);
+                        } else {
+                            let meta = if artist_text.is_empty() {
+                                title_text.to_owned()
+                            } else {
+                                format!("{title_text} – {artist_text}")
+                            };
+                            ui.text(&meta, sub, 11.5, 400, c.dim);
+                        }
+                        return;
+                    }
+                }
+                let full = ui.p.measure(title_text, 13.0, 600);
+                let (title, artist) = if artist_text.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
                 let style = Ui::style(13.0, 600, c.text, Align::Left);
                 if full > r.w && st.cfg.look.marquee && st.look.animations {
-                    ui.out.marquee = Some((title, t.title.clone(), style));
+                    ui.out.marquee = Some((title, title_text.to_owned(), style));
                 } else {
-                    ui.p.text(&t.title, title, style);
+                    ui.p.text(title_text, title, style);
                 }
                 if let Some(a) = artist {
-                    ui.text(&t.artist, a, 11.5, 400, c.dim);
+                    ui.text(artist_text, a, 11.5, 400, c.dim);
                 }
             });
             f.gap(14.0);
@@ -775,6 +822,60 @@ pub fn code(ui: &mut Ui) {
     let b = a.cut_bottom(38.0);
     let (gl, l) = if k.copied { (g::CHECK, tr("Copied")) } else { (g::COPY, tr("Copy")) };
     ui.button(b, Some(gl), l, if k.copied { Kind::Normal } else { Kind::Primary }, Act::CopyCode);
+}
+
+fn build_karaoke_spec(
+    sh: &Shared,
+    spw: &smooth_core::lyrics::SpwLyricsState,
+    line_idx: usize,
+    line: &smooth_core::lyrics::LyricLine,
+    now_ms: i64,
+    c: Palette,
+) -> smooth_compose::parts::KaraokeSpec {
+    use std::hash::{Hash, Hasher};
+    let rate = spw.playback_rate.max(0.1) as f32;
+    let mut start_x = 0.0f32;
+    let mut keyframes = Vec::with_capacity(line.words.len() * 2);
+
+    for w in &line.words {
+        let x0 = if w.range.0 == 0 {
+            0.0
+        } else {
+            sh.measure(&line.text[..w.range.0], 13.0, 600, None).0
+        };
+        let x1 = sh.measure(&line.text[..w.range.1], 13.0, 600, None).0;
+        if now_ms >= w.end_ms {
+            start_x = x1;
+        } else if now_ms > w.start_ms {
+            let frac = ((now_ms - w.start_ms) as f32 / (w.end_ms - w.start_ms).max(1) as f32).clamp(0.0, 1.0);
+            start_x = x0 + (x1 - x0) * frac;
+            let t_end = (w.end_ms - now_ms) as f32 / 1000.0 / rate;
+            keyframes.push((t_end, x1));
+        } else {
+            let t_start = (w.start_ms - now_ms) as f32 / 1000.0 / rate;
+            let t_end = (w.end_ms - now_ms) as f32 / 1000.0 / rate;
+            keyframes.push((t_start, x0));
+            keyframes.push((t_end, x1));
+        }
+    }
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    spw.sync_gen.hash(&mut hasher);
+    line_idx.hash(&mut hasher);
+    c.dark.hash(&mut hasher);
+    c.text.r.to_bits().hash(&mut hasher);
+    c.text.g.to_bits().hash(&mut hasher);
+    c.text.b.to_bits().hash(&mut hasher);
+
+    smooth_compose::parts::KaraokeSpec {
+        key: hasher.finish(),
+        text: line.text.clone(),
+        style: Ui::style(13.0, 600, c.text.alpha(0.38), Align::Left),
+        highlight: c.text,
+        start_x,
+        keyframes,
+        playing: spw.is_advancing(),
+    }
 }
 
 #[cfg(test)]

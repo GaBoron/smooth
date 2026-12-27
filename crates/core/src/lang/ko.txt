@@ -556,3 +556,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Salt Player word-by-word lyrics = Salt Player 단어별 가사
+Show live lyrics from SPW Lyrics in the pill = SPW Lyrics 플러그인의 실시간 가사를 알약에 표시

@@ -393,6 +393,7 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
+    pub spw: smooth_core::lyrics::SpwLyricsState,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
@@ -484,6 +485,7 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            spw: Default::default(),
             players: vec![],
             cover: None,
             levels: Default::default(),
@@ -627,6 +629,27 @@ impl State {
             own
         }
     }
+    pub fn epoch_ms() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64)
+    }
+
+    /// Whether live lyrics from SPW Lyrics should be shown in the media pill.
+    pub fn spw_lyrics_active(&self) -> bool {
+        if !self.cfg.look.spw_lyrics || !self.spw.active || !self.spw.lyrics_available {
+            return false;
+        }
+        match &self.track {
+            None => true,
+            Some(t) => {
+                t.app.to_ascii_lowercase().contains("salt")
+                    || (!self.spw.title.is_empty() && t.title.eq_ignore_ascii_case(&self.spw.title))
+                    || (!t.playing && self.spw.playing)
+            }
+        }
+    }
+
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
@@ -642,13 +665,13 @@ impl State {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if self.track.as_ref().is_some_and(|t| t.playing) || (self.cfg.look.spw_lyrics && self.spw.is_advancing()) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if self.track.is_some() || (self.cfg.look.spw_lyrics && self.spw.active) {
             Pill::Media
         } else {
             Pill::Idle

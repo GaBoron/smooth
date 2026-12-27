@@ -87,6 +87,20 @@
 
 ---
 
+### 8. Salt Player 逐字歌词联动（SPW Lyrics Local Lyrics API v1）
+
+- **改动内容**：
+  - `crates/core/src/lyrics.rs` 新增 `SpwLyricsState`、`parse_spl` 与 `parse_ttml`，按 SPW Lyrics Local Lyrics API v1 协议实现 `sessionId` / `revision` / `trackRevision` / `playbackRevision` 去重、偏移单次应用（`effective_time_ms`）、SPL 逐字时间轴与间隙/翻译行解析、TTML 回退解析及下次换行定时计算，附带单元测试。
+  - `crates/platform/src/spw.rs` 新增零额外依赖的本机 HTTP/1.1 + SSE 客户端（支持 `Transfer-Encoding: chunked`），自动从 `%LOCALAPPDATA%\SPW Lyrics\本地歌词API.properties` 读取端口与 Bearer 令牌并订阅 `http://127.0.0.1:<port>/v1/events`；断线或令牌更新时自动清空状态并按退避重读配置重连，关闭开关时立即断开连接。
+  - `crates/compose/src/parts.rs` 新增基于 Windows.UI.Composition 的 `Karaoke` 视觉组件，使用羽化线性渐变遮罩与关键帧动画在合成器端逐字扫过高亮歌词，并在超长歌词行时同步平滑横向跟随。
+  - `crates/shell/src/views/bar.rs`、`surface.rs`、`ui.rs`、`state.rs`、`app.rs` 与 `views/settings.rs` 接入逐字歌词显示：胶囊媒体态在 Salt Player 播放且有可用歌词时以稳定宽度显示逐字歌词（主行逐字高亮、副行显示翻译或曲目信息，前奏/长间奏/尾奏自动回退为歌名与歌手），仅在换行边界触发单次定时刷新；`[look] spw_lyrics = true`（设置 → 外观）支持随时开关并补齐全部语言包词条。
+- **外部依赖**：
+  - 需在 Salt Player 的 **SPW Lyrics** 插件设置中开启「允许外部应用读取歌词」。
+- **上游对照点**：
+  - 若上游新增原生桌面歌词或外部歌词接口：核对配置项 `[look] spw_lyrics` 与胶囊媒体布局后决定保留或合并。
+
+---
+
 ## 验证
 
 ```powershell

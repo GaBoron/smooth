@@ -558,3 +558,5 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Salt Player word-by-word lyrics = Lời bài hát từng từ (Salt Player)
+Show live lyrics from SPW Lyrics in the pill = Hiển thị lời bài hát trực tiếp từ plugin SPW Lyrics

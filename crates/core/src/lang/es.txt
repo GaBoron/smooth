@@ -557,3 +557,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Salt Player word-by-word lyrics = Letras palabra por palabra (Salt Player)
+Show live lyrics from SPW Lyrics in the pill = Mostrar letras en vivo de SPW Lyrics en la píldora

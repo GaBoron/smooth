@@ -557,3 +557,5 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Salt Player word-by-word lyrics = Kelime kelime şarkı sözleri (Salt Player)
+Show live lyrics from SPW Lyrics in the pill = SPW Lyrics eklentisinden canlı şarkı sözlerini hapta göster

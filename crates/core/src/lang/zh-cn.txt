@@ -557,3 +557,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Salt Player word-by-word lyrics = Salt Player 逐字歌词
+Show live lyrics from SPW Lyrics in the pill = 通过 SPW Lyrics 插件在胶囊中显示逐字歌词

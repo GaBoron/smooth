@@ -555,3 +555,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Salt Player word-by-word lyrics = Szavankénti dalszöveg (Salt Player)
+Show live lyrics from SPW Lyrics in the pill = Élő dalszöveg megjelenítése a SPW Lyrics bővítményből

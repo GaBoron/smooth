@@ -41,6 +41,8 @@ pub enum Tick {
     Stats,
     /// Something the pill shows has run out.
     Pill,
+    /// The next word-by-word lyric line starts or ends.
+    Lyric,
     Windows,
     /// Is anything covering a screen?
     Look,
@@ -123,6 +125,7 @@ struct Passing {
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
+    pub spw: os::spw::Handle,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<notify::Sender>,
@@ -275,6 +278,7 @@ impl App {
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
+            spw: os::spw::start(st.cfg.look.spw_lyrics, link.post(Msg::SpwLyrics)),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
@@ -544,6 +548,16 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
+        if self.visible && !self.game && self.st.spw_lyrics_active() && self.st.pill() == Pill::Media {
+            if let Some(ms) = self.st.spw.next_change_in_ms(State::epoch_ms()) {
+                self.cancel(Tick::Lyric);
+                self.after(Tick::Lyric, ms);
+            } else {
+                self.cancel(Tick::Lyric);
+            }
+        } else {
+            self.cancel(Tick::Lyric);
+        }
         let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
@@ -604,6 +618,9 @@ impl App {
                 }
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
+            }
+            Tick::Lyric => {
+                self.dirty |= topic::MEDIA;
             }
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
@@ -950,6 +967,16 @@ impl App {
                 }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+            }
+            Msg::SpwLyrics(ev) => {
+                let changed = match ev {
+                    os::spw::Event::Snapshot { json, reset_baseline } => st.spw.apply_snapshot(&json, reset_baseline),
+                    os::spw::Event::Playback(json) => st.spw.apply_playback(&json),
+                    os::spw::Event::Disconnected => st.spw.clear(),
+                };
+                if changed {
+                    self.dirty |= topic::MEDIA | topic::PILL;
+                }
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -2156,6 +2183,13 @@ impl App {
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
+            }
+            if was.look.spw_lyrics != now.look.spw_lyrics {
+                self.to.spw.set_enabled(now.look.spw_lyrics);
+                if !now.look.spw_lyrics {
+                    self.st.spw.clear();
+                }
+                self.dirty |= topic::MEDIA | topic::PILL;
             }
             self.look();
             if was.look.glass != now.look.glass {
