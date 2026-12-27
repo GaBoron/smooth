@@ -1,14 +1,8 @@
-# Smooth 本地功能对照
+# Smooth 功能差异对照
 
-当前基线为 [fursonek/smooth 0.6.0](https://github.com/fursonek/smooth/tree/f8599a8)（`f8599a8`）。同步时以功能为单位，上游已覆盖的部分采用上游实现，其他部分保留本地行为。
+当前基线为 [fursonek/smooth 0.6.0](https://github.com/fursonek/smooth/tree/f8599a8)（`f8599a8`）。同步时以功能为单位，上游已覆盖的部分采用上游实现，其他部分保留特色行为。
 
-## 已采用上游实现
-
-- 简繁中文、系统语言识别、日期与快捷输入由上游语言包处理。旧配置中的 `zh` 在读取时映射到 `zh-cn`。本地新增设置的词条位于 `crates/core/src/lang/` 各非英语语言文件中。
-- 全屏游戏快捷键、开始菜单拦截和运行窗口跟随上游设置。
-- Explorer 启动与重启后的任务栏处理、图形设备重置后的预览恢复和 Alt+Tab 最小化窗口预览沿用上游逻辑。
-
-## 本地保留功能
+## 特色功能
 
 ### 1. Antigravity CLI 额度显示适配（`3e390a5`）
 
@@ -98,4 +92,3 @@ cargo test -p smooth-compose live_thumbnail_round_trip -- --ignored
 cargo build -p smooth-shell --release
 ```
 
-桌面预览测试需要交互式 Windows 桌面和 DWM。实际登录时还需核对任务栏接管、计划任务和额度刷新。全屏游戏中分别检查开启和关闭快捷键时的行为。
