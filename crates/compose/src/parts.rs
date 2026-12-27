@@ -599,7 +599,8 @@ impl Karaoke {
         if reduced {
             return Ok(());
         }
-        let travel = 14.0 * scale;
+        let h = self.visual.Size().map_or(14.0 * scale, |s| s.Y);
+        let travel = (h * 0.55).min(14.0 * scale);
         go(&self.row, h!("Offset.Y"), Some(travel), 0.0, Some(LYRIC_Y_SPRING), Duration::ZERO)?;
         scale_visual(&self.row, Some(0.97), 1.0, Some(LYRIC_SCALE_SPRING), Duration::ZERO)?;
         fade(&self.row, Some(0.0), 1.0, LYRIC_FADE, Duration::ZERO)
@@ -610,7 +611,8 @@ impl Karaoke {
         if reduced {
             return Ok(Duration::ZERO);
         }
-        let travel = 14.0 * scale;
+        let h = self.visual.Size().map_or(14.0 * scale, |s| s.Y);
+        let travel = (h * 0.55).min(14.0 * scale);
         go(&self.row, h!("Offset.Y"), None, -travel, Some(LYRIC_Y_SPRING), Duration::ZERO)?;
         scale_visual(&self.row, None, 0.97, Some(LYRIC_SCALE_SPRING), Duration::ZERO)?;
         fade(&self.row, None, 0.0, LYRIC_FADE, Duration::ZERO)?;

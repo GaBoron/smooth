@@ -620,37 +620,38 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(10.0);
             let lyrics_on = st.spw_lyrics_active();
-            let shown = if lyrics_on {
-                250.0
+            let now_ms = State::epoch_ms();
+            let active_lyric = if lyrics_on { st.spw.active_line(now_ms) } else { None };
+            let song_meta = if artist_text.is_empty() {
+                title_text.to_owned()
+            } else {
+                format!("{title_text} – {artist_text}")
+            };
+            let shown = if let Some((_, line, _)) = active_lyric {
+                let main_w = f.sh.measure(&line.text, 13.0, 600, None).0 + 6.0;
+                let sub_w = f.sh.measure(&song_meta, 11.5, 400, None).0 + 2.0;
+                main_w.max(sub_w).ceil().clamp(60.0, 280.0)
             } else {
                 let w = f.sh.measure(title_text, 13.0, 600, None).0.max(f.sh.measure(artist_text, 11.5, 400, None).0).ceil() + 2.0;
                 w.clamp(60.0, 210.0)
             };
             f.add(shown, |ui, r| {
-                let now_ms = State::epoch_ms();
-                if lyrics_on {
-                    if let Some((line_idx, line, lyric_t)) = st.spw.active_line(now_ms) {
-                        let sub_text = line.translation.clone().unwrap_or_else(|| {
-                            if artist_text.is_empty() {
-                                title_text.to_owned()
-                            } else {
-                                format!("{title_text} – {artist_text}")
-                            }
-                        });
-                        let box_r = rect(r.x, 2.0, r.w, (r.h - 4.0).max(36.0));
-                        let spec = build_karaoke_spec(
-                            ui.p.shared(),
-                            &st.spw,
-                            line_idx,
-                            line,
-                            lyric_t,
-                            Some(sub_text),
-                            !st.look.animations,
-                            c,
-                        );
-                        ui.out.karaoke = Some((box_r, spec));
-                        return;
-                    }
+                if let Some((line_idx, line, lyric_t)) = active_lyric {
+                    // Keep track title/artist static so lyric line transitions never flip the song name.
+                    ui.text(&song_meta, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+                    let spec = build_karaoke_spec(
+                        ui.p.shared(),
+                        &st.spw,
+                        line_idx,
+                        line,
+                        lyric_t,
+                        None,
+                        !st.look.animations,
+                        music_color(st),
+                        c,
+                    );
+                    ui.out.karaoke = Some((rect(r.x, 5.0, r.w, 20.0), spec));
+                    return;
                 }
                 let full = ui.p.measure(title_text, 13.0, 600);
                 let (title, artist) = if artist_text.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
@@ -827,6 +828,7 @@ fn build_karaoke_spec(
     now_ms: i64,
     sub_text: Option<String>,
     reduced_motion: bool,
+    highlight: Color,
     c: Palette,
 ) -> smooth_compose::parts::KaraokeSpec {
     use std::hash::{Hash, Hasher};
@@ -893,13 +895,16 @@ fn build_karaoke_spec(
     c.text.r.to_bits().hash(&mut hasher);
     c.text.g.to_bits().hash(&mut hasher);
     c.text.b.to_bits().hash(&mut hasher);
+    highlight.r.to_bits().hash(&mut hasher);
+    highlight.g.to_bits().hash(&mut hasher);
+    highlight.b.to_bits().hash(&mut hasher);
 
     smooth_compose::parts::KaraokeSpec {
         key: hasher.finish(),
         line_key,
         text: line.text.clone(),
         style: Ui::style(13.0, 600, c.text.alpha(0.38), Align::Left),
-        highlight: c.text,
+        highlight,
         sub_text,
         sub_style: Some(Ui::style(11.5, 400, c.dim, Align::Left)),
         words,
