@@ -93,7 +93,7 @@
   - `crates/core/src/lyrics.rs` 新增 `SpwLyricsState`、`parse_spl` 与 `parse_ttml`，按 SPW Lyrics Local Lyrics API v1 协议实现 `sessionId` / `revision` / `trackRevision` / `playbackRevision` 去重、偏移单次应用（`effective_time_ms`）、SPL 逐字时间轴与间隙/翻译行解析、TTML 回退解析及下次换行定时计算，附带单元测试。
   - `crates/platform/src/spw.rs` 新增零额外依赖的本机 HTTP/1.1 + SSE 客户端（支持 `Transfer-Encoding: chunked`），自动从 `%LOCALAPPDATA%\SPW Lyrics\本地歌词API.properties` 读取端口与 Bearer 令牌并订阅 `http://127.0.0.1:<port>/v1/events`；断线或令牌更新时自动清空状态并按退避重读配置重连，关闭开关时立即断开连接。
   - `crates/compose/src/parts.rs` 新增基于 Windows.UI.Composition 的 `Karaoke` 视觉组件，借鉴 SPW Island 的 AMLL 逐字动效与换行弹簧：逐字羽化线性渐变扫过（羽化宽度 `0.5 * fontSize`）、逐字上浮（`bezier(0, 0, 0.58, 1)`）与长音呼吸放大/浮动强调、65% 视口锚点平滑横向跟随，以及主行与翻译副行整体联动的欠阻尼弹簧换行入场/退场（`stiffness = 76 / 90` 对应的欠阻尼位移与 `0.97 ↔ 1.0` 缩放、200ms 淡入淡出）。
-  - `crates/shell/src/views/bar.rs`、`surface.rs`、`ui.rs`、`state.rs`、`app.rs` 与 `views/settings.rs` 接入逐字歌词显示：胶囊媒体态在 Salt Player 播放且有可用歌词时按当前歌词与歌名内容自适应宽度（上限 280px），不显示翻译，已播放歌词复用频谱取色（`music_color(st)`，优先专辑封面主题色、否则强调色），仅主行逐字歌词执行弹簧翻页而副行歌名/歌手保持静止；前奏/长间奏/尾奏自动回退歌名与歌手，仅在换行边界触发单次定时刷新；`[look] spw_lyrics = true`（设置 → 外观）支持随时开关并补齐全部语言包词条。
+  - `crates/shell/src/views/bar.rs`、`surface.rs`、`ui.rs`、`state.rs`、`app.rs` 与 `views/settings.rs` 接入逐字歌词显示：胶囊媒体态在 Salt Player 播放且有可用歌词时按当前歌词与歌名内容自适应宽度（上限 280px），不显示翻译，已播放歌词使用主题主文字色（深色模式下为白色）以保证辨识度，仅主行逐字歌词执行弹簧翻页而副行歌名/歌手保持静止；前奏/长间奏/尾奏自动回退歌名与歌手，仅在换行边界触发单次定时刷新；`[look] spw_lyrics = true`（设置 → 外观）支持随时开关并补齐全部语言包词条。
 - **外部依赖**：
   - 需在 Salt Player 的 **SPW Lyrics** 插件设置中开启「允许外部应用读取歌词」。
 - **上游对照点**：

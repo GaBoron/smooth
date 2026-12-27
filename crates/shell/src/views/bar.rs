@@ -647,7 +647,6 @@ fn pill(f: &mut Flow, st: &State) {
                         lyric_t,
                         None,
                         !st.look.animations,
-                        music_color(st),
                         c,
                     );
                     ui.out.karaoke = Some((rect(r.x, 5.0, r.w, 20.0), spec));
@@ -828,7 +827,6 @@ fn build_karaoke_spec(
     now_ms: i64,
     sub_text: Option<String>,
     reduced_motion: bool,
-    highlight: Color,
     c: Palette,
 ) -> smooth_compose::parts::KaraokeSpec {
     use std::hash::{Hash, Hasher};
@@ -895,16 +893,13 @@ fn build_karaoke_spec(
     c.text.r.to_bits().hash(&mut hasher);
     c.text.g.to_bits().hash(&mut hasher);
     c.text.b.to_bits().hash(&mut hasher);
-    highlight.r.to_bits().hash(&mut hasher);
-    highlight.g.to_bits().hash(&mut hasher);
-    highlight.b.to_bits().hash(&mut hasher);
 
     smooth_compose::parts::KaraokeSpec {
         key: hasher.finish(),
         line_key,
         text: line.text.clone(),
         style: Ui::style(13.0, 600, c.text.alpha(0.38), Align::Left),
-        highlight,
+        highlight: c.text,
         sub_text,
         sub_style: Some(Ui::style(11.5, 400, c.dim, Align::Left)),
         words,
