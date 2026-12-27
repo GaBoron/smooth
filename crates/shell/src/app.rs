@@ -212,6 +212,7 @@ pub struct App {
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
+    notes_ready: bool,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
@@ -324,6 +325,7 @@ impl App {
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
+            notes_ready: false,
             failed: 0,
             tray_click: None,
             starting: vec![],
@@ -994,6 +996,7 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
+            Msg::Windows(wins::Change::Banner) => self.to.notes(notify::Cmd::Look),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
@@ -1839,12 +1842,20 @@ impl App {
 
     // Things that happen to the user.
 
+    fn sync_banners(&self) {
+        let enabled = self.notes_ready && self.st.cfg.alerts.in_pill && !self.run.trial && !self.run.hands_off;
+        wins::PILL_BANNERS.store(enabled, Relaxed);
+    }
+
     fn notes(&mut self, e: notify::Event) {
         if self.to.notes.is_none() {
             // Read before they were switched off.
             return;
         }
+        self.notes_ready = matches!(e, notify::Event::All(..));
+        self.sync_banners();
         match e {
+            notify::Event::Unavailable => return,
             notify::Event::Denied => self.st.notes_denied = true,
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
@@ -2181,7 +2192,9 @@ impl App {
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
             self.st.notes_denied = false;
+            self.notes_ready = false;
         }
+        self.sync_banners();
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
         }

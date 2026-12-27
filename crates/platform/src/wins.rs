@@ -1,7 +1,9 @@
 //! Open windows: which there are, whose they are, and what can be done with them.
+mod banners;
 use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
+pub use banners::PILL_BANNERS;
 use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
@@ -535,6 +537,8 @@ pub enum Change {
     Taskbar,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    /// The Windows toast host has opened. Ask the notification reader for new items.
+    Banner,
 }
 
 /// Report `Change::Moved` as well.
@@ -553,6 +557,10 @@ thread_local! {
 pub fn watch(post: Post<Change>) {
     unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
         if obj != OBJID_WINDOW.0 || child != 0 || h.is_invalid() {
+            return;
+        }
+        if matches!(ev, EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED | EVENT_OBJECT_CLOAKED) && banners::event(ev, h) {
+            tell(Change::Banner);
             return;
         }
         let what = match ev {
@@ -698,6 +706,15 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen));
+    }
+    #[test]
+    fn only_the_shell_banner_is_parked() {
+        let shell = r"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe";
+        assert!(banners::toast_host("新通知", shell));
+        assert!(banners::toast_host("New notification", shell));
+        assert!(!banners::toast_host("通知中心", shell));
+        assert!(!banners::toast_host("Quick Settings", shell));
+        assert!(!banners::toast_host("新通知", r"C:\Apps\ShellExperienceHost.exe"));
     }
     #[test]
     fn a_bubble_is_small() {

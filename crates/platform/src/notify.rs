@@ -30,6 +30,8 @@ pub struct Note {
 pub enum Event {
     /// Windows does not let us read them.
     Denied,
+    /// The listener failed temporarily. Leave delivery to Windows until the next good read.
+    Unavailable,
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
 }
@@ -55,6 +57,22 @@ fn stamp() -> Option<(Stamp, Option<Stamp>)> {
     let db = database()?;
     // New entries go to a second file first, which is not always there.
     Some((of(db.clone())?, of(db.with_extension("db-wal"))))
+}
+
+/// Windows can withhold a toast from the listener while its banner is on screen.
+/// Merge recent deliveries only after listener access has been checked. The same ID
+/// then remains in the snapshot when the listener catches up.
+fn include_pending(ids: &mut Vec<u32>, started: i64) -> Option<()> {
+    let since = started.max((crate::util::now() + 11_644_473_600 - 60) * 10_000_000);
+    let rows = Db::open(&database()?)?.rows(c"SELECT Id FROM Notification WHERE Type='toast' AND ArrivalTime >= ?1 ORDER BY ArrivalTime DESC LIMIT 64", since)?;
+    for row in rows {
+        if let Some(id) = row.first().and_then(|v| v.parse::<u32>().ok()) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    Some(())
 }
 
 /// Read them from the list that Windows itself keeps. The official way to the words of a notification brings
@@ -125,7 +143,10 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
     crate::util::thread("notifications", move || {
         let Ok(l) = UserNotificationListener::Current() else { return post(Event::Denied) };
         let allowed = |s: Result<UserNotificationListenerAccessStatus>| s.is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed);
-        if !allowed(l.GetAccessStatus()) && !allowed(l.RequestAccessAsync().and_then(|a| a.join())) {
+        let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos() as i64 / 100 + 116_444_736_000_000_000;
+        let mut ready = false;
+        let mut denied = !allowed(l.GetAccessStatus()) && !allowed(l.RequestAccessAsync().and_then(|a| a.join()));
+        if denied {
             post(Event::Denied);
         }
         let mut last: Vec<Note> = vec![];
@@ -161,17 +182,30 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 continue;
             }
             if !allowed(l.GetAccessStatus()) {
+                if !denied {
+                    post(Event::Denied);
+                }
+                denied = true;
+                ready = false;
                 looks.again();
                 continue;
             }
             let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else {
+                if ready {
+                    ready = false;
+                    post(Event::Unavailable);
+                }
                 looks.again();
                 continue;
             };
-            let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
+            denied = false;
+            let mut ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
+            if crate::wins::PILL_BANNERS.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = include_pending(&mut ids, started);
+            }
             still_gone(&mut gone, &ids, cleared);
             cleared = false;
-            if !forced && seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
+            if ready && !forced && seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
                 continue;
             }
             let mut now = match read(&ids, &last) {
@@ -200,12 +234,15 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             // What was there before we started is not news.
             let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
             seen = Some(ids);
-            if now != last {
+            // Signal a usable baseline even when the notification centre is empty.
+            if !ready || now != last {
+                ready = true;
                 last = now.clone();
                 post(Event::All(now, new));
             }
         }
     });
+    let _ = tx.send(Cmd::Look);
     tx
 }
 
