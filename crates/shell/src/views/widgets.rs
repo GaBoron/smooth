@@ -147,20 +147,26 @@ fn share(v: f32) -> String {
     let s = if p < 9.95 { format!("{p:.1}") } else { format!("{p:.0}") };
     smooth_core::i18n::percent(if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
 }
+/// Keep the header hit targets and the program values on the same column centres.
+fn program_columns(row: &mut Rect) -> [Rect; 3] {
+    row.cut_right(9.0);
+    let ram = row.cut_right(88.0);
+    let gpu = row.cut_right(68.0);
+    let cpu = row.cut_right(68.0);
+    [cpu, gpu, ram]
+}
+
 fn resources(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let metrics = [(Resource::Cpu, "CPU"), (Resource::Gpu, "GPU"), (Resource::Ram, "RAM")];
     let cards = a.cut_top(78.0).columns(3, 8.0);
     let mut header = a.cut_top(38.0);
-    header.cut_right(9.0);
-    let ram = header.cut_right(88.0);
-    let gpu = header.cut_right(68.0);
-    let cpu = header.cut_right(68.0);
+    let columns = program_columns(&mut header);
     for (i, (((by, label), text), r)) in metrics.into_iter().zip(usage(st)).zip(cards).enumerate() {
         let selected = st.sort_programs_by == by;
         ui.card(r);
         if selected {
-            ui.p.stroke(r, 16.0, 1.4, c.accent);
+            ui.out.ring = Some((r, 16.0));
         }
         let mut graph = r.inset(12.0, 10.0);
         let line = graph.cut_top(20.0);
@@ -174,8 +180,8 @@ fn resources(ui: &mut Ui, mut a: Rect) {
             ui.p.chart(graph, &values, 1.7, load_color(&c, current), true);
         }
         ui.spot(r, &format!("{label} {text}"), 16.0, Act::SortPrograms(by)).role = Role::Radio(selected);
-        let column = [cpu, gpu, ram][i];
-        ui.right(label, column, 12.0, 600, if selected { c.accent } else { c.dim });
+        let column = columns[i].center(52.0, 26.0);
+        ui.center(label, column, 12.0, 600, if selected { c.accent } else { c.dim });
         ui.spot(column, label, 8.0, Act::SortPrograms(by)).role = Role::Radio(selected);
     }
     ui.text(tr("Apps"), header, 12.0, 600, c.dim);
@@ -193,11 +199,11 @@ fn programs(ui: &mut Ui, mut a: Rect) {
         }
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
-        r.cut_right(9.0);
-        ui.right(&bytes(p.memory), r.cut_right(88.0), 12.5, 600, c.text);
+        let [cpu, gpu_column, ram] = program_columns(&mut r);
+        ui.center(&bytes(p.memory), ram, 12.5, 600, c.text);
         let gpu = if st.stats.gpu.is_some() { share(p.gpu) } else { "—".into() };
-        ui.right(&gpu, r.cut_right(68.0), 12.5, 600, c.text);
-        ui.right(&share(p.cpu), r.cut_right(68.0), 12.5, 600, c.text);
+        ui.center(&gpu, gpu_column, 12.5, 600, c.text);
+        ui.center(&share(p.cpu), cpu, 12.5, 600, c.text);
         ui.text(&st.app_name(&p.exe), r, 13.0, 400, c.text);
     }
 }

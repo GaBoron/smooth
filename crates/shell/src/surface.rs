@@ -195,7 +195,8 @@ impl Body {
         }
         self.scroll = to;
         self.paint(cx, w, false)?;
-        glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
+        // Vertical scrolling must not cancel a page transition on the horizontal axis.
+        go(&self.scroller, h!("Offset.Y"), None, -(to * cx.scale).round(), spring, Duration::ZERO)?;
         // Show for a moment where we are.
         self.mark(cx.scale, spring)?;
         let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
@@ -817,10 +818,18 @@ impl Surface {
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
         if change == views::Change::Content {
-            // The chrome is painted again where it stands; only the list cross-fades.
+            // Move the list inside its stationary clip. The cards and column headings stay put.
+            let offset = key.slide_from(&self.key) * 64.0 * cx.scale;
+            let slide = cx.motion.follow().filter(|_| offset != 0.0);
+            if let (Some(body), Some(spring)) = (&self.page.body, slide) {
+                go(&body.scroller, h!("Offset.X"), None, -offset, Some(spring), Duration::ZERO)?;
+            }
             self.key = key;
             self.swapped = true;
             self.page.paint(cx, &self.glass, what, r, true)?;
+            if let (Some(body), Some(spring)) = (&self.page.body, slide) {
+                go(&body.scroller, h!("Offset.X"), Some(offset), 0.0, Some(spring), Duration::ZERO)?;
+            }
         } else if change == views::Change::Page {
             self.key = key;
             let ring = self.page.ring.as_ref().and_then(|f| f.at());

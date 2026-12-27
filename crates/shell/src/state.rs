@@ -148,7 +148,7 @@ pub enum Claude {
     Code,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Resource {
     Cpu,
     Gpu,

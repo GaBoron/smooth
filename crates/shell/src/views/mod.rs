@@ -107,6 +107,18 @@ pub fn topics(w: &What) -> u32 {
 pub struct Key {
     shell: String,
     content: String,
+    resource: Option<Resource>,
+}
+
+impl Key {
+    /// Direction from which the new list enters, in the order of the resource cards.
+    pub fn slide_from(&self, old: &Key) -> f32 {
+        match (old.resource, self.resource) {
+            (Some(a), Some(b)) if a < b => 1.0,
+            (Some(a), Some(b)) if a > b => -1.0,
+            _ => 0.0,
+        }
+    }
 }
 
 /// How much of a surface a change replaces.
@@ -123,7 +135,7 @@ pub enum Change {
 pub fn change(old: &Key, new: &Key) -> Change {
     if old.shell != new.shell {
         Change::Page
-    } else if old.content != new.content {
+    } else if old.content != new.content || old.resource != new.resource {
         Change::Content
     } else {
         Change::InPlace
@@ -151,7 +163,8 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
     };
-    Key { shell, content }
+    let resource = matches!(w, What::Widget(I::Cpu)).then_some(st.sort_programs_by);
+    Key { shell, content, resource }
 }
 
 /// Size in units of the interface, before scaling.
@@ -243,6 +256,17 @@ mod tests {
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
+        let widget = What::Widget(smooth_core::config::Island::Cpu);
+        let cpu = key(&st, &widget);
+        st.sort_programs(Resource::Gpu);
+        let gpu = key(&st, &widget);
+        st.sort_programs(Resource::Ram);
+        let ram = key(&st, &widget);
+        assert_eq!(change(&cpu, &gpu), Change::Content);
+        assert_eq!(gpu.slide_from(&cpu), 1.0);
+        assert_eq!(ram.slide_from(&gpu), 1.0);
+        assert_eq!(cpu.slide_from(&ram), -1.0);
+        assert_eq!(change(&ram, &key(&st, &widget)), Change::InPlace);
         let home = key(&st, &What::Home);
         st.tab = Tab::Todo;
         let todo = key(&st, &What::Home);
