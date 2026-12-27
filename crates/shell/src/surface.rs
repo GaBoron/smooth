@@ -255,7 +255,8 @@ pub struct Page {
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
-    karaoke: Option<(Rect, u64, Karaoke)>,
+    karaoke: Option<(Rect, u64, u64, Karaoke)>,
+    leaving_karaoke: Vec<(Karaoke, Instant)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
@@ -286,6 +287,7 @@ impl Page {
             wave: None,
             marquee: None,
             karaoke: None,
+            leaving_karaoke: vec![],
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
@@ -448,17 +450,32 @@ impl Page {
             Some((r, spec)) => {
                 let r = px(r, k);
                 if self.karaoke.as_ref().is_none_or(|m| m.0 != r || m.1 != spec.key) {
-                    if let Some(m) = self.karaoke.take() {
-                        self.drop_part(&m.2.visual);
+                    let prev_line = self.karaoke.as_ref().map(|m| m.2);
+                    let line_switched = prev_line.is_some_and(|old_line| old_line != spec.line_key);
+                    if let Some((_, _, _, old_k)) = self.karaoke.take() {
+                        if line_switched && !spec.reduced_motion {
+                            let out = old_k.exit(k, false)?;
+                            self.leaving_karaoke.push((old_k, Instant::now() + out));
+                        } else {
+                            self.drop_part(&old_k.visual);
+                        }
                     }
                     let m = Karaoke::new(cx.gfx, r, k, &spec)?;
                     kids.InsertAtTop(&m.visual)?;
-                    self.karaoke = Some((r, spec.key, m));
+                    if line_switched || prev_line.is_none() {
+                        m.enter(k, spec.reduced_motion)?;
+                    }
+                    self.karaoke = Some((r, spec.key, spec.line_key, m));
                 }
             }
             None => {
-                if let Some(m) = self.karaoke.take() {
-                    self.drop_part(&m.2.visual);
+                if let Some((_, _, _, old_k)) = self.karaoke.take() {
+                    if !cx.motion.reduced {
+                        let out = old_k.exit(k, false)?;
+                        self.leaving_karaoke.push((old_k, Instant::now() + out));
+                    } else {
+                        self.drop_part(&old_k.visual);
+                    }
                 }
             }
         }
@@ -810,7 +827,16 @@ impl Page {
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        let root = &self.root;
+        self.leaving_karaoke.retain(|(k_vis, t)| {
+            if now >= *t {
+                if let Ok(v) = k_vis.visual.cast::<Visual>() {
+                    let _ = root.Children().and_then(|c| c.Remove(&v));
+                }
+            }
+            now < *t
+        });
+        self.gone.iter().map(|g| g.2).chain(self.leaving_karaoke.iter().map(|g| g.1)).min()
     }
 }
 

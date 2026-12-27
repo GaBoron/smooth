@@ -630,30 +630,25 @@ fn pill(f: &mut Flow, st: &State) {
                 let now_ms = State::epoch_ms();
                 if lyrics_on {
                     if let Some((line_idx, line, lyric_t)) = st.spw.active_line(now_ms) {
-                        let top = rect(r.x, 6.0, r.w, 18.0);
-                        let sub = rect(r.x, 23.0, r.w, 16.0);
-                        if !line.words.is_empty() {
-                            let spec = build_karaoke_spec(ui.p.shared(), &st.spw, line_idx, line, lyric_t, c);
-                            ui.out.karaoke = Some((top, spec));
-                        } else {
-                            let full = ui.p.measure(&line.text, 13.0, 600);
-                            let style = Ui::style(13.0, 600, c.text, Align::Left);
-                            if full > top.w && st.cfg.look.marquee && st.look.animations {
-                                ui.out.marquee = Some((top, line.text.clone(), style));
-                            } else {
-                                ui.p.text(&line.text, top, style);
-                            }
-                        }
-                        if let Some(tr_text) = &line.translation {
-                            ui.text(tr_text, sub, 11.5, 400, c.dim);
-                        } else {
-                            let meta = if artist_text.is_empty() {
+                        let sub_text = line.translation.clone().unwrap_or_else(|| {
+                            if artist_text.is_empty() {
                                 title_text.to_owned()
                             } else {
                                 format!("{title_text} – {artist_text}")
-                            };
-                            ui.text(&meta, sub, 11.5, 400, c.dim);
-                        }
+                            }
+                        });
+                        let box_r = rect(r.x, 2.0, r.w, (r.h - 4.0).max(36.0));
+                        let spec = build_karaoke_spec(
+                            ui.p.shared(),
+                            &st.spw,
+                            line_idx,
+                            line,
+                            lyric_t,
+                            Some(sub_text),
+                            !st.look.animations,
+                            c,
+                        );
+                        ui.out.karaoke = Some((box_r, spec));
                         return;
                     }
                 }
@@ -830,38 +825,70 @@ fn build_karaoke_spec(
     line_idx: usize,
     line: &smooth_core::lyrics::LyricLine,
     now_ms: i64,
+    sub_text: Option<String>,
+    reduced_motion: bool,
     c: Palette,
 ) -> smooth_compose::parts::KaraokeSpec {
     use std::hash::{Hash, Hasher};
     let rate = spw.playback_rate.max(0.1) as f32;
     let mut start_x = 0.0f32;
-    let mut keyframes = Vec::with_capacity(line.words.len() * 2);
+    let mut words = Vec::with_capacity(line.words.len());
+    let mut scroll_keyframes = Vec::with_capacity(line.words.len() * 2);
+    let last_idx = line.words.len().saturating_sub(1);
 
-    for w in &line.words {
+    for (i, w) in line.words.iter().enumerate() {
         let x0 = if w.range.0 == 0 {
             0.0
         } else {
             sh.measure(&line.text[..w.range.0], 13.0, 600, None).0
         };
         let x1 = sh.measure(&line.text[..w.range.1], 13.0, 600, None).0;
+        let start_s = (w.start_ms - now_ms) as f32 / 1000.0 / rate;
+        let end_s = (w.end_ms - now_ms) as f32 / 1000.0 / rate;
+        let dur_s = ((w.end_ms - w.start_ms).max(1) as f32) / 1000.0 / rate;
+        words.push(smooth_compose::parts::KaraokeWord {
+            text: w.text.clone(),
+            x0,
+            x1,
+            start_s,
+            end_s,
+            dur_s,
+            is_last: i == last_idx,
+        });
         if now_ms >= w.end_ms {
             start_x = x1;
         } else if now_ms > w.start_ms {
             let frac = ((now_ms - w.start_ms) as f32 / (w.end_ms - w.start_ms).max(1) as f32).clamp(0.0, 1.0);
             start_x = x0 + (x1 - x0) * frac;
-            let t_end = (w.end_ms - now_ms) as f32 / 1000.0 / rate;
-            keyframes.push((t_end, x1));
+            scroll_keyframes.push((end_s, x1));
         } else {
-            let t_start = (w.start_ms - now_ms) as f32 / 1000.0 / rate;
-            let t_end = (w.end_ms - now_ms) as f32 / 1000.0 / rate;
-            keyframes.push((t_start, x0));
-            keyframes.push((t_end, x1));
+            scroll_keyframes.push((start_s, x0));
+            scroll_keyframes.push((end_s, x1));
         }
     }
 
+    // For line-synced LRC without word timing, pan gently across the line duration if it overflows.
+    if words.is_empty() {
+        let full_w = sh.measure(&line.text, 13.0, 600, None).0;
+        let line_dur = (line.end_ms - line.start_ms).max(1) as f32;
+        let frac = ((now_ms - line.start_ms) as f32 / line_dur).clamp(0.0, 1.0);
+        start_x = full_w * frac;
+        let rem = ((line.end_ms - now_ms).max(0) as f32) / 1000.0 / rate;
+        if rem > 0.05 {
+            scroll_keyframes.push((rem, full_w));
+        }
+    }
+
+    let mut line_hasher = std::collections::hash_map::DefaultHasher::new();
+    spw.session_id.hash(&mut line_hasher);
+    spw.track_revision.hash(&mut line_hasher);
+    line_idx.hash(&mut line_hasher);
+    line.text.hash(&mut line_hasher);
+    let line_key = line_hasher.finish();
+
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    line_key.hash(&mut hasher);
     spw.sync_gen.hash(&mut hasher);
-    line_idx.hash(&mut hasher);
     c.dark.hash(&mut hasher);
     c.text.r.to_bits().hash(&mut hasher);
     c.text.g.to_bits().hash(&mut hasher);
@@ -869,12 +896,17 @@ fn build_karaoke_spec(
 
     smooth_compose::parts::KaraokeSpec {
         key: hasher.finish(),
+        line_key,
         text: line.text.clone(),
         style: Ui::style(13.0, 600, c.text.alpha(0.38), Align::Left),
         highlight: c.text,
+        sub_text,
+        sub_style: Some(Ui::style(11.5, 400, c.dim, Align::Left)),
+        words,
         start_x,
-        keyframes,
+        scroll_keyframes,
         playing: spw.is_advancing(),
+        reduced_motion,
     }
 }
 

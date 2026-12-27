@@ -1,7 +1,7 @@
 //! Small things that move on top of painted content. The compositor runs all of them; once
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, span, ui_color};
+use crate::glass::{fade, go, put, scale as scale_visual, span, ui_color};
 use crate::painter::TextStyle;
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -308,133 +308,312 @@ impl Lens {
     }
 }
 
-/// Specification for a word-by-word karaoke lyric line animated on the compositor.
+/// Timing and layout metrics for one syllable/word in a karaoke lyric line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KaraokeWord {
+    pub text: String,
+    /// Start/end X in logical pixels along the line.
+    pub x0: f32,
+    pub x1: f32,
+    /// Start/end seconds relative to `t = 0` (adjusted by `playback_rate`). May be negative.
+    pub start_s: f32,
+    pub end_s: f32,
+    /// Syllable duration in seconds (adjusted by `playback_rate`), used for AMLL long-tone emphasis.
+    pub dur_s: f32,
+    pub is_last: bool,
+}
+
+/// Specification for a full lyric row (main karaoke line + optional translation/sub line)
+/// using SPW Island's AMLL per-word lift/long-tone float and spring row transitions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KaraokeSpec {
-    /// Identity key (line index, sync generation, theme) to avoid recreating on unrelated repaints.
+    /// Changes whenever the visual must rebuild (line switch, seek, play/pause, theme).
     pub key: u64,
+    /// Changes only when switching to a different lyric line (drives vertical spring transition).
+    pub line_key: u64,
     pub text: String,
     pub style: TextStyle,
     pub highlight: Color,
-    /// Initial highlight X in logical pixels at `t = 0`.
+    /// Optional secondary line (translation or track info) gliding together with the main line.
+    pub sub_text: Option<String>,
+    pub sub_style: Option<TextStyle>,
+    /// Per-word cells; empty for line-synced LRC.
+    pub words: Vec<KaraokeWord>,
+    /// Initial active X in logical px at `t = 0` (for horizontal auto-scroll).
     pub start_x: f32,
-    /// Remaining `(time_secs, target_x_logical_px)` keyframes from `t = 0` onward.
-    pub keyframes: Vec<(f32, f32)>,
+    /// Scroll keyframes `(time_secs, active_x_logical_px)`.
+    pub scroll_keyframes: Vec<(f32, f32)>,
     pub playing: bool,
+    pub reduced_motion: bool,
 }
 
-/// Word-by-word karaoke text sweep driven by Windows.UI.Composition keyframes.
+/// AMLL underdamped springs from SPW Island (`stiffness = 76, damping = sqrt(76) * 1.44`
+/// and `stiffness = 90, damping = 18` at `1.45x` time scale).
+const LYRIC_Y_SPRING: Spring = Spring::new(12.64, 0.72);
+const LYRIC_SCALE_SPRING: Spring = Spring::new(13.76, 0.95);
+const LYRIC_FADE: Duration = Duration::from_millis(200);
+/// Maximum per-word compositor visuals before falling back to single-layer sweep.
+const MAX_WORD_VISUALS: usize = 48;
+
+/// Word-by-word karaoke lyric row driven by Windows.UI.Composition keyframes and springs.
 pub struct Karaoke {
     pub visual: ContainerVisual,
-    _base: Layer,
-    _lit: Layer,
+    row: ContainerVisual,
+    _layers: Vec<Layer>,
 }
 
 impl Karaoke {
     pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, spec: &KaraokeSpec) -> Result<Karaoke> {
         let c = &gfx.compositor;
         let (view_w, view_h) = ((r.w / scale).max(1.0), (r.h / scale).max(1.0));
-        let text_w = gfx.shared.measure(&spec.text, spec.style.size, spec.style.weight, None).0.ceil() + 2.0;
+        let has_sub = spec.sub_text.as_deref().is_some_and(|s| !s.is_empty()) && spec.sub_style.is_some();
+        let main_y = if has_sub { 3.0 } else { ((view_h - 20.0) / 2.0).max(0.0) };
+        let main_h = 20.0f32.min(view_h);
+        let sub_y = 21.0f32;
+        let sub_h = (view_h - sub_y).max(14.0);
+
+        let text_w = spec
+            .words
+            .last()
+            .map(|w| w.x1)
+            .unwrap_or_else(|| gfx.shared.measure(&spec.text, spec.style.size, spec.style.weight, None).0)
+            .ceil()
+            + 4.0;
         let layer_w = text_w.max(view_w);
-
-        let base = gfx.layer()?;
-        base.paint(layer_w, view_h, scale, |p| {
-            p.text(&spec.text, rect(0.0, 0.0, layer_w, view_h), spec.style);
-        })?;
-
-        let lit_style = TextStyle { color: spec.highlight, ..spec.style };
-        let lit_layer = gfx.layer()?;
-        lit_layer.paint(layer_w, view_h, scale, |p| {
-            p.text(&spec.text, rect(0.0, 0.0, layer_w, view_h), lit_style);
-        })?;
-
-        let feather = (12.0 * scale).max(2.0);
-        let mask_grad = c.CreateLinearGradientBrush()?;
-        mask_grad.SetMappingMode(CompositionMappingMode::Absolute)?;
-        mask_grad.SetStartPoint(v2(0.0, 0.0))?;
-        mask_grad.SetEndPoint(v2(feather, 0.0))?;
-        let s0 = c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(Color::WHITE))?;
-        let s1 = c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(Color::WHITE.alpha(0.0)))?;
-        mask_grad.ColorStops()?.Append(&s0)?;
-        mask_grad.ColorStops()?.Append(&s1)?;
-
-        let sweep_offset = |x_logical: f32| -> f32 {
-            if text_w <= 0.0 {
-                0.0
-            } else {
-                let frac = (x_logical / text_w).clamp(0.0, 1.0);
-                -feather + frac * (text_w * scale + feather)
-            }
-        };
         let max_scroll = ((text_w - view_w) * scale).max(0.0);
+        // SPW Island horizontal anchor: keep the active word around 65% of the viewport width.
         let scroll_offset = |x_logical: f32| -> f32 {
             if max_scroll <= 0.5 {
                 0.0
             } else {
-                -((x_logical * scale - r.w * 0.45).clamp(0.0, max_scroll))
+                -((x_logical * scale - r.w * 0.65).clamp(0.0, max_scroll))
             }
         };
 
-        let init_sweep = sweep_offset(spec.start_x);
-        let init_scroll = scroll_offset(spec.start_x);
-        mask_grad.SetOffset(v2(init_sweep, 0.0))?;
-
-        let mask_brush = c.CreateMaskBrush()?;
-        mask_brush.SetSource(lit_layer.brush())?;
-        mask_brush.SetMask(&mask_grad)?;
-
-        let lit_visual = c.CreateSpriteVisual()?;
-        lit_visual.SetSize(v2(layer_w * scale, r.h))?;
-        lit_visual.SetBrush(&mask_brush)?;
-
+        let mut layers: Vec<Layer> = Vec::new();
         let track = c.CreateContainerVisual()?;
-        track.SetSize(v2(layer_w * scale, r.h))?;
-        track.SetOffset(v3(init_scroll, 0.0))?;
-        track.Children()?.InsertAtBottom(&base.visual)?;
-        track.Children()?.InsertAtTop(&lit_visual)?;
+        track.SetSize(v2(layer_w * scale, (main_h + 6.0) * scale))?;
+        let init_scroll = scroll_offset(spec.start_x);
+        track.SetOffset(v3(init_scroll, (main_y - 2.0) * scale))?;
 
-        if spec.playing && !spec.keyframes.is_empty() {
-            let total = spec.keyframes.last().map(|k| k.0).unwrap_or(0.0);
-            if total > 0.005 {
-                let linear = c.CreateLinearEasingFunction()?;
-                let sweep_anim = c.CreateScalarKeyFrameAnimation()?;
-                sweep_anim.InsertKeyFrame(0.0, init_sweep)?;
-                let scroll_anim = if max_scroll > 0.5 {
-                    let a = c.CreateScalarKeyFrameAnimation()?;
-                    a.InsertKeyFrame(0.0, init_scroll)?;
-                    Some(a)
+        let feather = (spec.style.size * 0.50 * scale).max(3.0);
+        let lift_px = -(spec.style.size * 0.095 * scale);
+        let lit_style = TextStyle { color: spec.highlight, ..spec.style };
+
+        if !spec.words.is_empty() && spec.words.len() <= MAX_WORD_VISUALS {
+            let amll_ease = c.CreateCubicBezierEasingFunction(v2(0.0, 0.0), v2(0.58, 1.0))?;
+            let rise_ease = c.CreateCubicBezierEasingFunction(v2(0.2, 0.4), v2(0.58, 1.0))?;
+            let fall_ease = c.CreateCubicBezierEasingFunction(v2(0.3, 0.0), v2(0.58, 1.0))?;
+            let linear = c.CreateLinearEasingFunction()?;
+
+            for w in &spec.words {
+                let word_w = (w.x1 - w.x0).max(1.0);
+                let pad_x = 2.0f32;
+                let cell_w = word_w + pad_x * 2.0;
+                let cell_h = main_h + 4.0;
+
+                let word_box = c.CreateContainerVisual()?;
+                word_box.SetSize(v2(cell_w * scale, cell_h * scale))?;
+                word_box.SetCenterPoint(v3(cell_w * scale * 0.5, cell_h * scale * 0.5))?;
+
+                let already_sung = w.end_s <= 0.0;
+                let not_started = w.start_s > 0.0;
+                let base_y = 2.0 * scale;
+                let final_y = if spec.reduced_motion { base_y } else { base_y + lift_px };
+
+                if already_sung {
+                    let lit = gfx.layer()?;
+                    lit.paint(cell_w, cell_h, scale, |p| {
+                        p.text(&w.text, rect(pad_x, 2.0, word_w + 2.0, main_h), lit_style);
+                    })?;
+                    word_box.Children()?.InsertAtTop(&lit.visual)?;
+                    word_box.SetOffset(v3((w.x0 - pad_x) * scale, final_y))?;
+                    layers.push(lit);
                 } else {
-                    None
-                };
+                    let base = gfx.layer()?;
+                    base.paint(cell_w, cell_h, scale, |p| {
+                        p.text(&w.text, rect(pad_x, 2.0, word_w + 2.0, main_h), spec.style);
+                    })?;
+                    word_box.Children()?.InsertAtBottom(&base.visual)?;
+                    layers.push(base);
+
+                    if spec.playing || !not_started {
+                        let lit = gfx.layer()?;
+                        lit.paint(cell_w, cell_h, scale, |p| {
+                            p.text(&w.text, rect(pad_x, 2.0, word_w + 2.0, main_h), lit_style);
+                        })?;
+
+                        let grad = c.CreateLinearGradientBrush()?;
+                        grad.SetMappingMode(CompositionMappingMode::Absolute)?;
+                        grad.SetStartPoint(v2(0.0, 0.0))?;
+                        grad.SetEndPoint(v2(feather, 0.0))?;
+                        let s0 = c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(Color::WHITE))?;
+                        let s1 = c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(Color::WHITE.alpha(0.0)))?;
+                        grad.ColorStops()?.Append(&s0)?;
+                        grad.ColorStops()?.Append(&s1)?;
+
+                        let left_edge = pad_x * scale - feather;
+                        let right_edge = (pad_x + word_w) * scale;
+                        let frac0 = if not_started {
+                            0.0
+                        } else {
+                            ((-w.start_s) / (w.end_s - w.start_s).max(0.001)).clamp(0.0, 1.0)
+                        };
+                        let cur_offset = left_edge + frac0 * (right_edge - left_edge);
+                        grad.SetOffset(v2(cur_offset, 0.0))?;
+
+                        let mb = c.CreateMaskBrush()?;
+                        mb.SetSource(lit.brush())?;
+                        mb.SetMask(&grad)?;
+                        let lit_vis = c.CreateSpriteVisual()?;
+                        lit_vis.SetSize(v2(cell_w * scale, cell_h * scale))?;
+                        lit_vis.SetBrush(&mb)?;
+                        word_box.Children()?.InsertAtTop(&lit_vis)?;
+                        layers.push(lit);
+
+                        if spec.playing {
+                            let delay_s = w.start_s.max(0.0);
+                            let rem_s = (w.end_s - delay_s).max(0.016);
+                            let sweep = c.CreateScalarKeyFrameAnimation()?;
+                            sweep.InsertKeyFrame(0.0, cur_offset)?;
+                            sweep.InsertKeyFrameWithEasingFunction(1.0, right_edge, &linear)?;
+                            sweep.SetDuration(span(Duration::from_secs_f32(rem_s)))?;
+                            if delay_s > 0.001 {
+                                sweep.SetDelayTime(span(Duration::from_secs_f32(delay_s)))?;
+                                sweep.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+                            }
+                            grad.StartAnimation(h!("Offset.X"), &sweep)?;
+                        }
+                    }
+
+                    // Per-word AMLL lift & long-tone float/scale emphasis.
+                    let cur_y = if spec.reduced_motion || not_started {
+                        base_y
+                    } else {
+                        let p = ((-w.start_s) / w.dur_s.max(0.36)).clamp(0.0, 1.0);
+                        base_y + lift_px * p
+                    };
+                    word_box.SetOffset(v3((w.x0 - pad_x) * scale, cur_y))?;
+
+                    if spec.playing && !spec.reduced_motion {
+                        let delay_s = w.start_s.max(0.0);
+                        let motion_dur = w.dur_s.max(0.36);
+                        let elapsed_s = (-w.start_s).max(0.0);
+                        let rem_motion = (motion_dur - elapsed_s).max(0.06);
+                        let long_tone = w.dur_s >= 0.9 || (w.is_last && w.dur_s >= 0.7);
+
+                        let y_anim = c.CreateScalarKeyFrameAnimation()?;
+                        y_anim.InsertKeyFrame(0.0, cur_y)?;
+                        if long_tone && elapsed_s < motion_dur * 0.45 {
+                            let ratio = (w.dur_s / 2.0).min(1.5);
+                            let amount = (ratio.sqrt() * 0.65 * if w.is_last { 1.35 } else { 1.0 }).min(1.0);
+                            let peak_y = base_y + lift_px * (1.0 + 0.6 * amount);
+                            y_anim.InsertKeyFrameWithEasingFunction(0.45, peak_y, &rise_ease)?;
+                            y_anim.InsertKeyFrameWithEasingFunction(1.0, final_y, &fall_ease)?;
+
+                            let peak_scale = 1.0 + 0.065 * amount;
+                            for prop in [h!("Scale.X"), h!("Scale.Y")] {
+                                let sa = c.CreateScalarKeyFrameAnimation()?;
+                                sa.InsertKeyFrame(0.0, 1.0)?;
+                                sa.InsertKeyFrameWithEasingFunction(0.45, peak_scale, &rise_ease)?;
+                                sa.InsertKeyFrameWithEasingFunction(1.0, 1.0, &fall_ease)?;
+                                sa.SetDuration(span(Duration::from_secs_f32(rem_motion)))?;
+                                if delay_s > 0.001 {
+                                    sa.SetDelayTime(span(Duration::from_secs_f32(delay_s)))?;
+                                    sa.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+                                }
+                                word_box.StartAnimation(prop, &sa)?;
+                            }
+                        } else {
+                            y_anim.InsertKeyFrameWithEasingFunction(1.0, final_y, &amll_ease)?;
+                        }
+                        y_anim.SetDuration(span(Duration::from_secs_f32(rem_motion)))?;
+                        if delay_s > 0.001 {
+                            y_anim.SetDelayTime(span(Duration::from_secs_f32(delay_s)))?;
+                            y_anim.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+                        }
+                        word_box.StartAnimation(h!("Offset.Y"), &y_anim)?;
+                    }
+                }
+                track.Children()?.InsertAtTop(&word_box)?;
+            }
+        } else {
+            // Line-synced LRC (no word timing) or unusually dense line (>48 words): crisp full line.
+            let line_layer = gfx.layer()?;
+            let draw_style = if spec.words.is_empty() { lit_style } else { spec.style };
+            line_layer.paint(layer_w, main_h + 4.0, scale, |p| {
+                p.text(&spec.text, rect(0.0, 2.0, layer_w, main_h), draw_style);
+            })?;
+            track.Children()?.InsertAtTop(&line_layer.visual)?;
+            layers.push(line_layer);
+        }
+
+        // Smooth horizontal scroll following the active word (or gentle pan for overflowing LRC).
+        if spec.playing && max_scroll > 0.5 && !spec.scroll_keyframes.is_empty() {
+            let total = spec.scroll_keyframes.last().map(|k| k.0).unwrap_or(0.0);
+            if total > 0.005 {
+                let glide_ease = c.CreateCubicBezierEasingFunction(v2(0.25, 0.1), v2(0.25, 1.0))?;
+                let scroll_anim = c.CreateScalarKeyFrameAnimation()?;
+                scroll_anim.InsertKeyFrame(0.0, init_scroll)?;
                 let mut last_norm = 0.0f32;
-                for &(t, x) in &spec.keyframes {
+                for &(t, x) in &spec.scroll_keyframes {
                     let norm = (t / total).clamp(0.0, 1.0);
-                    if norm <= last_norm + 1e-5 && norm < 1.0 {
+                    if norm <= last_norm + 1e-4 && norm < 1.0 {
                         continue;
                     }
                     let norm = if norm <= last_norm { (last_norm + 1e-4).min(1.0) } else { norm };
                     last_norm = norm;
-                    sweep_anim.InsertKeyFrameWithEasingFunction(norm, sweep_offset(x), &linear)?;
-                    if let Some(sa) = &scroll_anim {
-                        sa.InsertKeyFrameWithEasingFunction(norm, scroll_offset(x), &linear)?;
-                    }
+                    scroll_anim.InsertKeyFrameWithEasingFunction(norm, scroll_offset(x), &glide_ease)?;
                 }
-                let dur = span(Duration::from_secs_f32(total));
-                sweep_anim.SetDuration(dur)?;
-                mask_grad.StartAnimation(h!("Offset.X"), &sweep_anim)?;
-                if let Some(sa) = scroll_anim {
-                    sa.SetDuration(dur)?;
-                    track.StartAnimation(h!("Offset.X"), &sa)?;
-                }
+                scroll_anim.SetDuration(span(Duration::from_secs_f32(total)))?;
+                track.StartAnimation(h!("Offset.X"), &scroll_anim)?;
             }
+        }
+
+        let row = c.CreateContainerVisual()?;
+        row.SetSize(v2(r.w, r.h))?;
+        row.SetCenterPoint(v3(r.w * 0.5, r.h * 0.5))?;
+        row.Children()?.InsertAtTop(&track)?;
+
+        if let (Some(sub), Some(sub_style)) = (spec.sub_text.as_deref().filter(|s| !s.is_empty()), spec.sub_style) {
+            let sub_layer = gfx.layer()?;
+            sub_layer.paint(view_w, sub_h, scale, |p| {
+                p.text(sub, rect(0.0, 0.0, view_w, sub_h), sub_style);
+            })?;
+            sub_layer.visual.SetOffset(v3(0.0, sub_y * scale))?;
+            row.Children()?.InsertAtTop(&sub_layer.visual)?;
+            layers.push(sub_layer);
         }
 
         let visual = c.CreateContainerVisual()?;
         visual.SetSize(v2(r.w, r.h))?;
         visual.SetOffset(v3(r.x, r.y))?;
         visual.SetClip(&c.CreateInsetClip()?)?;
-        visual.Children()?.InsertAtTop(&track)?;
+        visual.Children()?.InsertAtTop(&row)?;
 
-        Ok(Karaoke { visual, _base: base, _lit: lit_layer })
+        Ok(Karaoke { visual, row, _layers: layers })
+    }
+
+    /// SPW Island incoming row transition: rises from below with AMLL underdamped spring + scale 0.97→1.0 + fade.
+    pub fn enter(&self, scale: f32, reduced: bool) -> Result<()> {
+        if reduced {
+            return Ok(());
+        }
+        let travel = 14.0 * scale;
+        go(&self.row, h!("Offset.Y"), Some(travel), 0.0, Some(LYRIC_Y_SPRING), Duration::ZERO)?;
+        scale_visual(&self.row, Some(0.97), 1.0, Some(LYRIC_SCALE_SPRING), Duration::ZERO)?;
+        fade(&self.row, Some(0.0), 1.0, LYRIC_FADE, Duration::ZERO)
+    }
+
+    /// SPW Island exiting row transition: glides upward out of the pill + scale 1.0→0.97 + fade out.
+    pub fn exit(&self, scale: f32, reduced: bool) -> Result<Duration> {
+        if reduced {
+            return Ok(Duration::ZERO);
+        }
+        let travel = 14.0 * scale;
+        go(&self.row, h!("Offset.Y"), None, -travel, Some(LYRIC_Y_SPRING), Duration::ZERO)?;
+        scale_visual(&self.row, None, 0.97, Some(LYRIC_SCALE_SPRING), Duration::ZERO)?;
+        fade(&self.row, None, 0.0, LYRIC_FADE, Duration::ZERO)?;
+        Ok(Duration::from_millis(240))
     }
 }
