@@ -28,8 +28,8 @@
 - **改动内容**：
   - `crates/core/src/config.rs` 新增 `[bar] hide_others = false`（附带 round-trip 单测断言）。
   - `crates/shell/src/views/settings.rs`「设置 → 工具栏 → 应用」新增 **切换应用时隐藏其他窗口** 开关，并补齐各语言翻译。
-  - `crates/shell/src/state.rs` 新增 `State::others_to_hide(id, target)` 及单测 `others_to_hide_keeps_same_app_and_other_screens`：仅返回**同一显示器**上、未最小化、且不属于目标应用/同进程的窗口。
-  - `crates/shell/src/acts.rs` 在 `app()` 点击工具栏图标将窗口激活至前台后，若 `cfg.bar.hide_others` 为真，自动最小化上述其他窗口（点击当前前台单窗口最小化自身时不触发）。
+  - `crates/shell/src/state.rs` 新增 `State::others_to_hide(id, target, keep)` 及单测 `others_to_hide_keeps_same_app_and_other_screens`：仅返回**同一显示器**上、未最小化、且不属于目标应用/同进程的窗口；传入 `keep` 时同时保留该窗口所属应用/进程的窗口。
+  - `crates/shell/src/acts.rs` 在 `app()` 点击工具栏图标将窗口激活至前台后，若 `cfg.bar.hide_others` 为真，自动最小化上述其他窗口（点击当前前台单窗口最小化自身时不触发；按住 `Alt` 点击工具栏图标时保留刚刚在前台的程序不隐藏）。
 - **上游对照点**：
   - 若上游在 `Bar` 设置中提供了同类单应用模式/自动最小化其他窗口选项：跟随上游并清理本地字段。
 

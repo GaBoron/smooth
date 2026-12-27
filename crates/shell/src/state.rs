@@ -696,14 +696,27 @@ impl State {
         self.notes.len()
     }
     /// Visible windows of other apps on the same screen as `target`, to minimise on switch.
-    pub fn others_to_hide(&self, id: &str, target: isize) -> Vec<isize> {
+    /// When `keep` is set, that window and other windows of the same app or process stay visible.
+    pub fn others_to_hide(&self, id: &str, target: isize, keep: Option<isize>) -> Vec<isize> {
         let Some(t) = self.wins.iter().find(|w| w.hwnd == target) else {
             return vec![];
         };
+        let keep = keep.filter(|&h| h != 0);
+        let keep_id = keep.and_then(|h| self.owner.get(&h).map(String::as_str));
+        let keep_pid = keep.and_then(|h| self.wins.iter().find(|w| w.hwnd == h).map(|w| w.pid)).unwrap_or(0);
         let (monitor, pid) = (t.monitor, t.pid);
         self.wins
             .iter()
-            .filter(|w| w.hwnd != target && !w.minimized && w.monitor == monitor && self.owner.get(&w.hwnd).map(String::as_str) != Some(id) && (pid == 0 || w.pid != pid))
+            .filter(|w| {
+                w.hwnd != target
+                    && !w.minimized
+                    && w.monitor == monitor
+                    && self.owner.get(&w.hwnd).map(String::as_str) != Some(id)
+                    && (pid == 0 || w.pid != pid)
+                    && keep != Some(w.hwnd)
+                    && (keep_id.is_none() || self.owner.get(&w.hwnd).map(String::as_str) != keep_id)
+                    && (keep_pid == 0 || w.pid != keep_pid)
+            })
             .map(|w| w.hwnd)
             .collect()
     }
@@ -755,11 +768,14 @@ mod tests {
             (4, "b", 200, false, 1), // other app, same screen -> hide
             (5, "b", 200, true, 1),  // already minimized -> skip
             (6, "d", 300, false, 2), // other screen -> skip
+            (7, "b", 200, false, 1), // second window of other app -> hide unless kept
+            (8, "e", 400, false, 1), // third app, same screen -> hide
         ] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid, minimized, monitor });
             st.owner.insert(hwnd, id.into());
         }
-        assert_eq!(st.others_to_hide("a", 1), vec![4]);
+        assert_eq!(st.others_to_hide("a", 1, None), vec![4, 7, 8]);
+        assert_eq!(st.others_to_hide("a", 1, Some(4)), vec![8], "Alt+click keeps the previous foreground app's windows");
     }
     #[test]
     fn a_holiday_lasts_all_day() {

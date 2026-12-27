@@ -441,6 +441,8 @@ impl App {
         let Some(first) = w.first().copied() else {
             return self.launch(id.to_string(), false);
         };
+        // Holding Alt while switching keeps the previously foreground app visible.
+        let keep = crate::win::held_now(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU).then_some(self.st.active);
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
                 self.close(false);
@@ -454,7 +456,7 @@ impl App {
                 // The one at the very back comes next, so clicking again goes through all of them.
                 wins::activate(target);
                 if self.st.cfg.bar.hide_others {
-                    for h in self.st.others_to_hide(id, target) {
+                    for h in self.st.others_to_hide(id, target, keep) {
                         wins::minimize(h);
                     }
                 }
@@ -464,7 +466,7 @@ impl App {
                 self.poke(id, Poke::Hop(STEP));
                 wins::activate(first);
                 if self.st.cfg.bar.hide_others {
-                    for h in self.st.others_to_hide(id, first) {
+                    for h in self.st.others_to_hide(id, first, keep) {
                         wins::minimize(h);
                     }
                 }
