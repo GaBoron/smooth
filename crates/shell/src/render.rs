@@ -633,6 +633,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         aumid: aumid.into(),
         title: title.into(),
         body: body.into(),
+        silent: true,
         at: utc - ago,
         face: None,
         link: None,

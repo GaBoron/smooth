@@ -40,6 +40,12 @@ fn end_of_tag(s: &str) -> Option<usize> {
     })
 }
 
+/// An app can explicitly request a silent toast.
+pub fn silent(xml: &str) -> bool {
+    let Some((_, tail)) = xml.split_once("<audio") else { return false };
+    end_of_tag(tail).and_then(|end| attr(&tail[..end], "silent")).is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
+}
+
 /// A picture shown beside the words, usually whoever wrote them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
@@ -146,6 +152,12 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn respects_silent_audio() {
+        assert!(silent("<toast><audio silent='true'/></toast>"));
+        assert!(!silent("<toast><audio silent='false'/></toast>"));
+        assert!(!silent("<toast/>"));
+    }
     #[test]
     fn reads_the_words() {
         let xml = &r#"<toast launch="a>b"><visual><binding template="ToastGeneric"><text hint-maxLines="1"> Ola &amp; Jan </text><text/><text></text>

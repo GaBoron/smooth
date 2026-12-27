@@ -20,6 +20,7 @@ pub struct Note {
     pub aumid: String,
     pub title: String,
     pub body: String,
+    pub silent: bool,
     /// Seconds since 1970, UTC.
     pub at: i64,
     pub face: Option<Face>,
@@ -40,6 +41,14 @@ pub enum Cmd {
     Look,
     Remove(u32),
     Clear,
+}
+
+/// Use the user's notification sound and the system sounds mixer. Bursts share one chime.
+pub fn chime() {
+    use windows::Win32::Media::Audio::*;
+    unsafe {
+        let _ = PlaySoundW(w!("Notification.Default"), None, SND_ALIAS | SND_SYSTEM | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP);
+    }
 }
 
 /// The list that Windows itself keeps.
@@ -94,6 +103,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             title,
             body: lines.join("\n"),
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
+            silent: smooth_core::toast::silent(&xml),
             face: face(&xml),
             link: link(&xml),
         });
@@ -121,6 +131,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         title,
         body: lines.join("\n"),
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
+        silent: false,
         face: None,
         link: None,
     })
