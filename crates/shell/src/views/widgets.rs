@@ -11,7 +11,7 @@ use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
-const PROGRAM_ROW: f32 = 38.0;
+pub(crate) const PROGRAM_ROW: f32 = 38.0;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
@@ -187,26 +187,28 @@ fn resources(ui: &mut Ui, mut a: Rect) {
     ui.text(tr("Apps"), header, 12.0, 600, c.dim);
     if !st.programs.is_empty() {
         ui.out.body = Some((a, st.programs.len() as f32 * PROGRAM_ROW));
-        ui.out.ranking = Some((st.programs.iter().map(|p| p.exe.clone()).collect(), PROGRAM_ROW));
     }
 }
 
 fn programs(ui: &mut Ui, mut a: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    for p in &st.programs {
-        let mut r = a.cut_top(PROGRAM_ROW);
-        if !ui.p.sees(r) {
-            continue;
+    for p in &ui.st.programs {
+        let r = a.cut_top(PROGRAM_ROW);
+        if ui.p.sees(r) {
+            program_row(ui, r, p);
         }
-        ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
-        r.cut_left(10.0);
-        let [cpu, gpu_column, ram] = program_columns(&mut r);
-        ui.center(&bytes(p.memory), ram, 12.5, 600, c.text);
-        let gpu = if st.stats.gpu.is_some() { share(p.gpu) } else { "—".into() };
-        ui.center(&gpu, gpu_column, 12.5, 600, c.text);
-        ui.center(&share(p.cpu), cpu, 12.5, 600, c.text);
-        ui.text(&st.app_name(&p.exe), r, 13.0, 400, c.text);
     }
+}
+
+pub(crate) fn program_row(ui: &mut Ui, mut r: Rect, p: &smooth_platform::stats::Process) {
+    let (st, c) = (ui.st, ui.c);
+    ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
+    r.cut_left(10.0);
+    let [cpu, gpu_column, ram] = program_columns(&mut r);
+    ui.center(&bytes(p.memory), ram, 12.5, 600, c.text);
+    let gpu = if st.stats.gpu.is_some() { share(p.gpu) } else { "—".into() };
+    ui.center(&gpu, gpu_column, 12.5, 600, c.text);
+    ui.center(&share(p.cpu), cpu, 12.5, 600, c.text);
+    ui.text(&st.app_name(&p.exe), r, 13.0, 400, c.text);
 }
 
 fn weather(ui: &mut Ui, mut a: Rect) {
