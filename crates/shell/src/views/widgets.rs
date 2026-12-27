@@ -187,6 +187,7 @@ fn resources(ui: &mut Ui, mut a: Rect) {
     ui.text(tr("Apps"), header, 12.0, 600, c.dim);
     if !st.programs.is_empty() {
         ui.out.body = Some((a, st.programs.len() as f32 * PROGRAM_ROW));
+        ui.out.ranking = Some((st.programs.iter().map(|p| p.exe.clone()).collect(), PROGRAM_ROW));
     }
 }
 

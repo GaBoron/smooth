@@ -160,6 +160,8 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
+    /// Stable row identities and height for a live ranking. Values can change without moving a row.
+    pub ranking: Option<(Vec<String>, f32)>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,

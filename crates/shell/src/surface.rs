@@ -55,6 +55,17 @@ pub enum Place {
     Body(usize),
 }
 
+/// A change outside the viewport should not make the visible ranking move.
+fn reordered(old: &Out, new: &Out, scroll: f32, height: f32) -> bool {
+    let (Some((before, h)), Some((after, row))) = (&old.ranking, &new.ranking) else { return false };
+    if h != row {
+        return false;
+    }
+    let first = (scroll / row).floor() as usize;
+    let end = ((scroll + height) / row).ceil() as usize;
+    before.iter().take(end).skip(first).ne(after.iter().take(end).skip(first))
+}
+
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
 struct Body {
     clip: ContainerVisual,
@@ -206,6 +217,21 @@ impl Body {
         a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
         self.thumb.StartAnimation(h!("Opacity"), &a)
     }
+    /// Let the old ranking drop away before the new one rises into its place.
+    /// Offsets are relative to the scroll position, inside the fixed viewport.
+    fn replace_ranking(&self, cx: &Cx, old: &Body, delay: Duration) -> Result<()> {
+        let k = cx.scale;
+        let out = cx.motion.content_out();
+        let distance = 16.0 * k;
+        let y = -(self.scroll * k).round();
+        let drop = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
+        drop.InsertKeyFrameWithEasingFunction(1.0, distance - (old.scroll * k).round(), &smooth_compose::glass::ease(&cx.gfx.compositor)?)?;
+        drop.SetDuration(smooth_compose::glass::span(out))?;
+        old.scroller.StartAnimation(h!("Offset.Y"), &drop)?;
+        go(&self.scroller, h!("Offset.Y"), Some(y + distance), y, cx.motion.follow(), delay)?;
+        fade(&self.clip, Some(0.0), 1.0, out, delay)
+    }
+
     /// Begin where the page before this one had got to.
     fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
         self.scroll = at.clamp(0.0, self.limit());
@@ -294,10 +320,10 @@ impl Page {
     }
 
     /// The list that was there fades out under the new one, then goes.
-    fn retire(&mut self, cx: &Cx, old: Body) -> Result<()> {
+    fn retire(&mut self, cx: &Cx, old: Body, delay: Duration) -> Result<()> {
         let out = cx.motion.content_out();
-        fade(&old.clip, None, 0.0, out, Duration::ZERO)?;
-        self.gone.push((self.root.clone(), old.clip.cast()?, Instant::now() + out));
+        fade(&old.clip, None, 0.0, out, delay)?;
+        self.gone.push((self.root.clone(), old.clip.cast()?, Instant::now() + delay + out));
         Ok(())
     }
 
@@ -321,24 +347,32 @@ impl Page {
             views::draw(&mut ui, w);
             out = ui.out;
         })?;
+        let refresh = !swap && !cx.motion.reduced && self.body.as_ref().is_some_and(|b| reordered(&self.out, &out, b.scroll, b.area.h));
         self.out = out;
         self.parts(cx)?;
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
-                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
+                if swap || refresh || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
                     if swap {
                         b.scroll = 0.0;
                         fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         if let Some(old) = was {
-                            self.retire(cx, old)?;
+                            self.retire(cx, old, Duration::ZERO)?;
                         }
                     } else if let Some(old) = was {
-                        self.drop_part(&old.clip);
                         b.scroll = old.scroll.clamp(0.0, b.limit());
-                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                        if refresh {
+                            // Cross-fade at the bottom of the dip so the list never flashes empty.
+                            let delay = cx.motion.content_out().mul_f32(0.55);
+                            b.replace_ranking(cx, &old, delay)?;
+                            self.retire(cx, old, delay)?;
+                        } else {
+                            self.drop_part(&old.clip);
+                            glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                        }
                     }
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
@@ -349,7 +383,7 @@ impl Page {
             None => {
                 if let Some(b) = self.body.take() {
                     if swap {
-                        self.retire(cx, b)?;
+                        self.retire(cx, b, Duration::ZERO)?;
                     } else {
                         self.drop_part(&b.clip);
                     }
@@ -899,6 +933,17 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ranking_only_moves_for_changed_visible_rows() {
+        let rows = |names: &str| Out { ranking: Some((names.chars().map(|c| c.to_string()).collect(), 38.0)), ..Default::default() };
+        let before = rows("abcd");
+        let after = rows("abdc");
+        assert!(!reordered(&before, &after, 0.0, 76.0));
+        assert!(reordered(&before, &after, 0.5, 76.0));
+        assert!(reordered(&before, &after, 76.0, 76.0));
+        assert!(!reordered(&before, &before, 0.0, 152.0));
+        assert!(!reordered(&Out::default(), &after, 0.0, 152.0));
+    }
     #[test]
     fn strips_meet_without_sharing_a_pixel() {
         for screen in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {
