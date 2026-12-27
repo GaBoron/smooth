@@ -553,6 +553,14 @@ thread_local! {
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
+pub(super) fn tell(what: Change) {
+    POST.with_borrow(|p| {
+        if let Some(p) = p {
+            p(what)
+        }
+    });
+}
+
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
 pub fn watch(post: Post<Change>) {
     unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
@@ -595,13 +603,6 @@ pub fn watch(post: Post<Change>) {
             _ => Change::List,
         };
         tell(what);
-    }
-    fn tell(what: Change) {
-        POST.with_borrow(|p| {
-            if let Some(p) = p {
-                p(what)
-            }
-        });
     }
     /// Places are reported for everything that moves, the pointer included, so listen to one thread only.
     fn follow(h: HWND) {

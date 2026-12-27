@@ -125,7 +125,7 @@ pub struct Services {
     pub media: Sender<media::Cmd>,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
-    pub notes: Option<Sender<notify::Cmd>>,
+    pub notes: Option<notify::Sender>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub stats: Sender<StatsAsk>,

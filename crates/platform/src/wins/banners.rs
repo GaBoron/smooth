@@ -31,24 +31,28 @@ fn stop() {
     }
 }
 
-fn park(h: HWND) {
+fn park(h: HWND) -> bool {
     unsafe {
         let mut r = RECT::default();
         if GetWindowRect(h, &mut r).is_err() || r.bottom <= r.top || r.right <= r.left || cloaked(h) {
-            return;
+            return false;
         }
         let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
         if r.right > left {
             let flags = SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER;
             let _ = SetWindowPos(h, None, left - (r.right - r.left) - 32, r.top, 0, 0, flags);
+            return true;
         }
+        false
     }
 }
 
 unsafe extern "system" fn moved(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if obj == OBJID_WINDOW.0 && child == 0 && ACTIVE.get().is_some_and(|(active, _)| active == h) {
         if PILL_BANNERS.load(Relaxed) && is_toast(h) {
-            park(h);
+            if park(h) {
+                super::tell(super::Change::Banner);
+            }
         } else {
             stop();
         }
