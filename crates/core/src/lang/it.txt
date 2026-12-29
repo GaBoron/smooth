@@ -170,6 +170,7 @@ Mode = Modalità
 Plan = Piano
 Power settings = Impostazioni alimentazione
 Connected = Connesso
+Connecting… = Connessione in corso…
 Connect = Connetti
 Password = Password
 Paired = Associato

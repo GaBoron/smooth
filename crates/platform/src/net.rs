@@ -1,4 +1,5 @@
 //! Connection, Wi-Fi networks, Bluetooth.
+mod bluetooth;
 use crate::Post;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -24,6 +25,11 @@ pub struct Wifi {
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Bluetooth {
+    pub id: String,
+    pub container: Option<GUID>,
+    pub low_energy: bool,
+    pub connecting_until: Option<Instant>,
+    pub failed: bool,
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
@@ -57,6 +63,8 @@ pub enum Cmd {
     Devices,
     WifiPower(bool),
     BluetoothPower(bool),
+    ConnectBluetooth(String),
+    CheckBluetooth,
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
     Check(String, u8, bool),
@@ -287,20 +295,22 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
 fn paired() -> Vec<Bluetooth> {
     const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
-    let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
+    const CONTAINER: &HSTRING = h!("System.Devices.Aep.ContainerId");
+    let ask = |selector: Result<HSTRING>, low_energy| -> Result<Vec<Bluetooth>> {
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), CONTAINER.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
         Ok(all
             .into_iter()
             .filter_map(|d| {
                 let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
+                let container = d.Properties().ok()?.Lookup(CONTAINER).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok()).filter(|id| *id != GUID::zeroed());
+                Some(Bluetooth { id: d.Id().ok()?.to_string(), container, low_energy, name: d.Name().ok()?.to_string(), connected: on, ..Default::default() })
             })
             .collect())
     };
-    let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
-    for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
-        match out.iter_mut().find(|o| o.name == d.name) {
+    let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true), false).unwrap_or_default();
+    for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true), true).unwrap_or_default() {
+        match out.iter_mut().find(|o| d.container.is_some() && o.container == d.container) {
             Some(o) => o.connected |= d.connected,
             None => out.push(d),
         }
@@ -355,7 +365,8 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut cmd = Cmd::Refresh;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
-            let devices = matches!(cmd, Cmd::Devices);
+            let check = matches!(cmd, Cmd::CheckBluetooth);
+            let devices = matches!(cmd, Cmd::Devices | Cmd::BluetoothPower(true)) || check;
             match cmd {
                 Cmd::Scanned(until) => {
                     // An answer can arrive just after its timeout, even during another scan.
@@ -365,6 +376,20 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
+                Cmd::ConnectBluetooth(id) if net.bluetooth == Some(true) => {
+                    let polling = net.devices.iter().any(|d| d.connecting_until.is_some());
+                    if let Some(device) = net.devices.iter_mut().find(|d| d.id == id && !d.connected && d.connecting_until.is_none()) {
+                        device.failed = false;
+                        device.connecting_until = Some(Instant::now() + Duration::from_secs(15));
+                        let target = device.clone();
+                        crate::util::thread("bluetooth-connect", move || {
+                            let _ = bluetooth::connect(&target);
+                        });
+                        if !polling {
+                            later(&own, 1000, Cmd::CheckBluetooth);
+                        }
+                    }
+                }
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {
@@ -411,8 +436,15 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
             }
             net.scanning = pending.is_some();
-            if devices {
-                net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
+            if net.bluetooth != Some(true) {
+                net.devices.clear();
+            } else if devices {
+                let mut fresh = paired();
+                bluetooth::update(&mut fresh, &net.devices, Instant::now());
+                net.devices = fresh;
+                if check && net.devices.iter().any(|d| d.connecting_until.is_some()) {
+                    later(&own, 1000, Cmd::CheckBluetooth);
+                }
             }
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());
@@ -435,6 +467,25 @@ fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bluetooth_attempt_follows_id_and_clears_on_connection() {
+        let now = Instant::now();
+        let device = |id: &str| Bluetooth { id: id.into(), name: "Headphones".into(), ..Default::default() };
+        let mut pending = device("a");
+        pending.connecting_until = Some(now + Duration::from_secs(15));
+        let mut fresh = [device("b"), device("a")];
+        bluetooth::update(&mut fresh, &[pending], now);
+        assert!(fresh[0].connecting_until.is_none());
+        assert!(fresh[1].connecting_until.is_some());
+
+        let mut expired = [device("a")];
+        bluetooth::update(&mut expired, &fresh, now + Duration::from_secs(15));
+        assert!(expired[0].failed && expired[0].connecting_until.is_none());
+        let mut connected = [Bluetooth { connected: true, ..device("a") }];
+        bluetooth::update(&mut connected, &expired, now + Duration::from_secs(16));
+        assert!(!connected[0].failed && connected[0].connecting_until.is_none());
+    }
 
     #[test]
     fn read_again_only_when_our_adapter_finishes_scanning() {

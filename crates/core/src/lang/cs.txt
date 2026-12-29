@@ -171,6 +171,7 @@ Mode = Režim
 Plan = Plán
 Power settings = Nastavení napájení
 Connected = Připojeno
+Connecting… = Připojování…
 Connect = Připojit
 Password = Heslo
 Paired = Spárované

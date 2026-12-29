@@ -173,6 +173,7 @@ Mode = Mod
 Plan = Plan
 Power settings = Güç ayarları
 Connected = Bağlı
+Connecting… = Bağlanıyor…
 Connect = Bağlan
 Password = Parola
 Paired = Eşleştirildi
