@@ -108,6 +108,7 @@ New window = Nowe okno
 Open = Otwórz
 Original icon = Pierwotna ikona
 Change icon… = Zmień ikonę…
+Refresh icon cache = Odśwież pamięć podręczną ikon
 Hide from the bar = Ukryj na pasku
 Close all windows = Zamknij wszystkie okna
 All windows = Wszystkie okna

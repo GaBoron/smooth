@@ -109,6 +109,7 @@ New window = Nové okno
 Open = Otevřít
 Original icon = Původní ikona
 Change icon… = Změnit ikonu…
+Refresh icon cache = Obnovit mezipaměť ikon
 Hide from the bar = Skrýt z lišty
 Close all windows = Zavřít všechna okna
 All windows = Všechna okna

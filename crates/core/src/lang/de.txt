@@ -109,6 +109,7 @@ New window = Neues Fenster
 Open = Öffnen
 Original icon = Ursprüngliches Symbol
 Change icon… = Symbol ändern…
+Refresh icon cache = Symbolcache aktualisieren
 Hide from the bar = Aus der Leiste ausblenden
 Close all windows = Alle Fenster schließen
 All windows = Alle Fenster

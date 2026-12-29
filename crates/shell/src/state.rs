@@ -188,6 +188,7 @@ pub enum Act {
     HideApp(String),
     ChooseIcon(String),
     ResetIcon(String),
+    RefreshIcons,
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),

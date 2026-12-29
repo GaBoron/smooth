@@ -108,6 +108,7 @@ New window = Новое окно
 Open = Открыть
 Original icon = Исходный значок
 Change icon… = Изменить значок…
+Refresh icon cache = Обновить кэш значков
 Hide from the bar = Скрыть с панели
 Close all windows = Закрыть все окна
 All windows = Все окна

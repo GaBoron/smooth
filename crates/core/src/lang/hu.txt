@@ -109,6 +109,7 @@ New window = Új ablak
 Open = Megnyitás
 Original icon = Eredeti ikon
 Change icon… = Ikon módosítása…
+Refresh icon cache = Ikon gyorsítótár frissítése
 Hide from the bar = Elrejtés a sávról
 Close all windows = Minden ablak bezárása
 All windows = Minden ablak

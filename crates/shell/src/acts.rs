@@ -105,6 +105,11 @@ impl App {
             Act::ResetIcon(id) => self.set(|c| {
                 c.bar.icons.remove(&id);
             }),
+            Act::RefreshIcons => {
+                self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
+                self.st.wanted.borrow_mut().clear();
+                self.dirty |= topic::ICONS;
+            }
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id, at.monitor) {
                     wins::close(h);

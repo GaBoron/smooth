@@ -111,6 +111,7 @@ New window = Yeni pencere
 Open = Aç
 Original icon = Varsayılan simge
 Change icon… = Simgeyi değiştir…
+Refresh icon cache = Simge önbelleğini yenile
 Hide from the bar = Çubukta gizle
 Close all windows = Tüm pencereleri kapat
 All windows = Tüm pencereler

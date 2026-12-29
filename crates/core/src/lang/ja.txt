@@ -111,6 +111,7 @@ New window = 新しいウィンドウ
 Open = 開く
 Original icon = 元のアイコンに戻す
 Change icon… = アイコンを変更…
+Refresh icon cache = アイコンキャッシュを更新
 Hide from the bar = バーに表示しない
 Close all windows = すべてのウィンドウを閉じる
 All windows = すべてのウィンドウ

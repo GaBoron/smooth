@@ -111,6 +111,7 @@ New window = 新視窗
 Open = 開啟
 Original icon = 原始圖示
 Change icon… = 變更圖示…
+Refresh icon cache = 重新整理圖示快取
 Hide from the bar = 從工具列隱藏
 Close all windows = 關閉所有視窗
 All windows = 所有視窗

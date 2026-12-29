@@ -110,6 +110,7 @@ New window = 새 창
 Open = 열기
 Original icon = 원래 아이콘
 Change icon… = 아이콘 변경…
+Refresh icon cache = 아이콘 캐시 새로고침
 Hide from the bar = 바에서 숨기기
 Close all windows = 모든 창 닫기
 All windows = 모든 창

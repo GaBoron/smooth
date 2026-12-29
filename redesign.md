@@ -95,6 +95,16 @@
 
 ---
 
+### 9. 右键菜单刷新图标缓存
+
+- **改动内容**：
+  - `crates/shell/src/state.rs` 新增 `Act::RefreshIcons`，`crates/shell/src/acts.rs` 清理 `st.icons` 中非托盘图标（保留 `tray:`）与 `st.wanted` 并标记 `topic::ICONS` 触发重新加载；`crates/shell/src/views/mod.rs` 为 `What::Widget(Island::Ai)` 补齐 `topic::ICONS` 订阅。
+  - `crates/shell/src/views/menu.rs` 在应用右键菜单（`Menu::App`）与工具栏右键菜单（`Menu::Bar`）中新增「刷新图标缓存」项，并补齐全部语言包词条（`Refresh icon cache`）。
+- **上游对照点**：
+  - 若上游增加了图标加载失败重试或右键刷新图标缓存入口：验证失败图标可恢复后跟随上游。
+
+---
+
 ## 验证
 
 ```powershell

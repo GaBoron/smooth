@@ -112,6 +112,7 @@ New window = Nova janela
 Open = Abrir
 Original icon = Ícone original
 Change icon… = Alterar ícone…
+Refresh icon cache = Atualizar cache de ícones
 Hide from the bar = Ocultar da barra
 Close all windows = Fechar todas as janelas
 All windows = Todas as janelas

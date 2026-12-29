@@ -109,6 +109,7 @@ New window = Nouvelle fenêtre
 Open = Ouvrir
 Original icon = Icône d'origine
 Change icon… = Changer l'icône…
+Refresh icon cache = Actualiser le cache des icônes
 Hide from the bar = Masquer de la barre
 Close all windows = Fermer toutes les fenêtres
 All windows = Toutes les fenêtres
