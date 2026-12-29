@@ -105,6 +105,16 @@
 
 ---
 
+### 10. AI 额度会话读取修复（Windows NTFS `mtime` 滞后）
+
+- **改动内容**：
+  - `crates/core/src/usage.rs` 移除 `newest_codex` 中基于文件 `mtime` 的提前 `break`，避免 Windows NTFS 对持续打开写入的会话文件延迟刷新 `LastWriteTime` 时跳过包含更新 `timestamp` 的会话，并补充单测 `stale_mtime_does_not_hide_newer_reading`。
+  - `crates/shell/src/jobs.rs` 将会话扫描范围扩大到最近 14 个日期目录、前 24 个文件，并通过 `SeekFrom::End(0)` 获取打开句柄的实时文件尾长度。
+- **上游对照点**：
+  - 若上游改为不再依赖 `mtime` 提前截断或改用直接索引读取会话额度：验证窗口刷新实时更新后跟随上游。
+
+---
+
 ## 验证
 
 ```powershell

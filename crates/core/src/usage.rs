@@ -164,14 +164,12 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
-/// Session files arrive in descending modification order. A later write can be
-/// unrelated to limits, so compare the readings themselves until no newer one can fit.
+/// Session files arrive in descending modification order. On Windows NTFS an open
+/// session file's modification time can lag behind its latest JSON timestamp, so
+/// inspect every candidate file and pick the reading with the newest `seen`.
 pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn(&T) -> Option<Vec<u8>>) -> Option<Plan> {
     let mut best: Option<Plan> = None;
     for (at, file) in files {
-        if signed_in.is_some_and(|t| *at <= t) || best.as_ref().is_some_and(|p| p.seen >= *at) {
-            break;
-        }
         let Some(bytes) = read(file) else { continue };
         // File timestamps alone cannot establish which side of a sign-in a reading belongs to.
         let fallback = if signed_in.is_some() { 0 } else { *at };
@@ -503,6 +501,16 @@ mod tests {
         assert_eq!(plan.windows, [win(91.0, 0, 18000), win(53.0, 900, 7 * DAY)]);
         assert_eq!(plan.windows[0].current(1000).used, 91.0);
         assert_eq!(plan.windows[0].runs_out(100), None);
+    }
+    #[test]
+    fn stale_mtime_does_not_hide_newer_reading() {
+        let old = r#"{"timestamp":150,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":95,"window_minutes":300,"resets_at":500}}}}"#;
+        let fresh = r#"{"timestamp":180,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":4,"window_minutes":300,"resets_at":900}}}}"#;
+        // Second file has an older mtime (110 < 150) while its open handle kept receiving newer lines.
+        let files = [(120, old), (110, fresh)];
+        let plan = newest_codex(&files, Some(115), |s| Some(s.as_bytes().to_vec())).unwrap();
+        assert_eq!(plan.seen, 180);
+        assert_eq!(plan.windows[0].used, 4.0);
     }
     #[test]
     fn says_it_once() {
