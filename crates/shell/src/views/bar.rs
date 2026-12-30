@@ -294,13 +294,13 @@ pub fn usage(st: &State) -> [String; 3] {
 }
 fn gpu_icon(ui: &mut Ui, r: Rect) {
     let c = ui.c.dim;
-    let card = r.center(14.0, 9.0);
-    ui.p.stroke(card, 1.5, 1.1, c);
-    for x in [card.cx() - 3.1, card.cx() + 3.1] {
-        ui.p.stroke(rect(x - 2.0, card.cy() - 2.0, 4.0, 4.0), 2.0, 1.0, c);
+    let card = r.center(12.6, 8.0);
+    ui.p.stroke(card, 1.4, 1.05, c);
+    for x in [card.cx() - 2.8, card.cx() + 2.8] {
+        ui.p.stroke(rect(x - 1.8, card.cy() - 1.8, 3.6, 3.6), 1.8, 0.95, c);
     }
-    ui.p.fill(rect(card.x - 0.5, card.y - 1.7, 1.1, 12.4), 0.5, c);
-    ui.p.fill(rect(card.x + 2.5, card.y + 9.0, 7.0, 1.8), 0.4, c);
+    ui.p.fill(rect(card.x - 0.5, card.y - 1.5, 1.0, 11.0), 0.5, c);
+    ui.p.fill(rect(card.x + 2.3, card.y + 8.0, 6.2, 1.6), 0.4, c);
 }
 pub fn load_color(c: &Palette, v: f32) -> Color {
     if v > 0.92 {
@@ -778,18 +778,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Memory => filled(f, form, g::MEMORY, st.stats.mem_used, st.stats.mem_total),
         Island::Cpu if !f.down => {
             let [cpu, gpu, ram] = usage(st);
-            let width = percent(1.0);
-            f.icon(g::CPU, 15.0, c.dim);
-            f.gap(5.0);
-            f.sized(&cpu, &width, 13.0, 600, c.text);
-            f.gap(8.0);
-            f.add(17.0, |ui, r| gpu_icon(ui, r));
-            f.gap(5.0);
-            f.sized(&gpu, &width, 13.0, 600, c.text);
-            f.gap(8.0);
-            f.icon(g::MEMORY, 15.0, c.dim);
-            f.gap(5.0);
-            f.sized(&ram, &width, 13.0, 600, c.text);
+            let width = percent(0.99);
+            f.x = 9.0;
+            f.icon(g::CPU, 13.5, c.dim);
+            f.gap(3.0);
+            f.sized(&cpu, &width, 12.0, 600, c.text);
+            f.gap(6.0);
+            f.add(15.5, |ui, r| gpu_icon(ui, r));
+            f.gap(3.0);
+            f.sized(&gpu, &width, 12.0, 600, c.text);
+            f.gap(6.0);
+            f.icon(g::MEMORY, 13.5, c.dim);
+            f.gap(3.0);
+            f.sized(&ram, &width, 12.0, 600, c.text);
+            f.gap(9.0);
+            return;
         }
         Island::Cpu => busy(f, form, g::CPU, Some(st.stats.cpu), &st.cpu),
         Island::Gpu => match gpu(st) {
