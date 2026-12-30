@@ -913,10 +913,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
-                for (i, w) in windows.iter().enumerate() {
-                    f.step(if i > 0 { 6.0 } else { 0.0 });
-                    // A limit changes every few minutes, not all the time like a load, so no room is kept for more digits.
-                    f.sized(&percent(cfg.shown(w.used / 100.0)), "", 13.0, 600, if i > 0 { c.dim } else { c.text });
+                if !f.down && windows.len() >= 2 {
+                    let top = percent(cfg.shown(windows[0].used / 100.0));
+                    let bot = percent(cfg.shown(windows[1].used / 100.0));
+                    let w = f.sh.measure(&top, 11.5, 600, None).0.max(f.sh.measure(&bot, 11.5, 600, None).0).ceil() + 1.0;
+                    f.add(w, |ui, r| {
+                        let y = r.cy() - 13.5;
+                        ui.right(&top, rect(r.x, y, r.w, 13.5), 11.5, 600, c.text);
+                        ui.right(&bot, rect(r.x, y + 13.5, r.w, 13.5), 11.5, 600, c.dim);
+                    });
+                } else {
+                    for (i, w) in windows.iter().enumerate() {
+                        f.step(if i > 0 { 6.0 } else { 0.0 });
+                        // A limit changes every few minutes, not all the time like a load, so no room is kept for more digits.
+                        f.sized(&percent(cfg.shown(w.used / 100.0)), "", 13.0, 600, if i > 0 { c.dim } else { c.text });
+                    }
                 }
                 if let Some(b) = p.balance.as_ref().filter(|_| !ringed) {
                     f.text(&b.text(), 13.0, 600, if b.amount > 0.0 { c.text } else { c.bad });

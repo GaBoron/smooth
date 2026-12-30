@@ -9,7 +9,8 @@
 - **改动内容**：
   - 复用上游 `crates/core/src/usage/saved.rs` 内置的 `agy usage --json` 解析器，通过 `crates/shell/src/jobs.rs` 新增的 `antigravity()` 与 `antigravity_available()` 后台静默执行 `%LOCALAPPDATA%\agy\bin\agy.exe usage --json`（`CREATE_NO_WINDOW`，成功缓存 290 秒；启动阶段网络/代理未就绪时短冷却 5 秒并防止并发堆积，存在上次有效值时保留旧值并在 60 秒后重试）；`crates/shell/src/app.rs` 在启动后若 CLI 可用但尚未拉取到额度，自动按 15 秒间隔短重试最多 8 次。
   - `crates/core/src/config.rs` 新增 `[ai] antigravity = true`，`crates/shell/src/views/settings.rs`「设置 → AI 额度」新增 **Antigravity** 开关，并补齐中文翻译。
-  - `crates/shell/src/views/marks.rs` 新增 `antigravity` 单色矢量符号，与 Codex/Claude 等服务保持一致，使用主题前景色绘制（深色模式下为白色，无彩色填充）。
+  - `crates/shell/src/views/marks.rs` 新增 `antigravity` 单色矢量符号（基于官方图标轮廓提取），与 Codex/Claude 等服务保持一致，使用主题前景色绘制（深色模式下为白色，无彩色填充）。
+  - `crates/shell/src/views/bar.rs` 在横向工具栏同时展示同一模型的双窗口额度（如 5 小时与周额度）时，将两个百分比数字改为上下右对齐堆叠排布（上为主窗口、下为次窗口），节省横向空间。
 - **外部依赖**：
   - 需本机已安装并登录官方 Antigravity CLI（`%LOCALAPPDATA%\agy\bin\agy.exe`）。
 
