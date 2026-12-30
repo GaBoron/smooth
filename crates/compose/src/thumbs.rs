@@ -1,7 +1,6 @@
 //! Live pictures of other windows, drawn by the window manager on top of everything else in ours.
 use smooth_shapes::{rect, Rect};
 use std::ffi::c_void;
-use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
@@ -47,45 +46,6 @@ impl Tree {
             }
         }
     }
-    // Sample the same cubic Bezier as glass::ease. DirectComposition takes
-    // seconds as its independent variable, not the Bezier parameter.
-    fn curve(&self, time: Duration, from: f32, to: f32) -> Result<IDCompositionAnimation> {
-        unsafe {
-            let a = self.dev.CreateAnimation()?;
-            let (mut prev, mut value) = (0., from);
-            for i in 1..=24 {
-                let u = i as f64 / 24.;
-                let v = 1. - u;
-                let x = u * (0.48 * v * v + 0.9 * u * v + u * u) * time.as_secs_f64();
-                let y = to + (from - to) * v.powi(3) as f32;
-                a.AddCubic(prev, value, (y - value) / (x - prev) as f32, 0., 0.)?;
-                (prev, value) = (x, y);
-            }
-            a.End(time.as_secs_f64(), to)?;
-            Ok(a)
-        }
-    }
-    fn pop(&self, center: (f32, f32), time: Duration, entering: bool) -> Result<()> {
-        unsafe {
-            let scale = self.dev.CreateScaleTransform()?;
-            scale.SetCenterX2(center.0)?;
-            scale.SetCenterY2(center.1)?;
-            let zoom = if entering { self.curve(time, 0.93, 1.)? } else { self.curve(time, 1., 0.96)? };
-            scale.SetScaleX(&zoom)?;
-            scale.SetScaleY(&zoom)?;
-            let group = self.dev.CreateEffectGroup()?;
-            let fade = if entering { self.curve(time, 0., 1.)? } else { self.curve(time, 1., 0.)? };
-            group.SetOpacity(&fade)?;
-            self.host.SetTransform(&scale)?;
-            self.host.SetEffect(&group)
-        }
-    }
-    fn reset_motion(&self) {
-        unsafe {
-            let _ = self.host.SetTransform(None::<&IDCompositionTransform>);
-            let _ = self.host.SetEffect(None::<&IDCompositionEffect>);
-        }
-    }
 }
 
 pub struct Thumbs {
@@ -94,7 +54,6 @@ pub struct Thumbs {
     shown: Vec<Pic>,
     /// The last list applied on the current tree, including windows DWM refused to register.
     wanted: Vec<(isize, Rect)>,
-    origin: Option<(f32, f32)>,
 }
 
 struct Pic {
@@ -102,7 +61,6 @@ struct Pic {
     /// The place it was given, and the part of it that it fills.
     at: Rect,
     fills: Rect,
-    k: f32,
     id: isize,
     /// Only with rounded corners.
     page: Option<IDCompositionVisual2>,
@@ -134,7 +92,7 @@ fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -
 
 impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
-        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![], origin: None }
+        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![] }
     }
     /// Whether the composition device, if created, is still valid.
     pub fn healthy(&self) -> bool {
@@ -160,32 +118,15 @@ impl Thumbs {
     }
     /// Show exactly these windows at these places, in pixels of our window. Each is fitted inside its place.
     pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) {
-        self.present(list, radius, None);
-    }
-    pub fn present(&mut self, list: &[(isize, Rect)], radius: f32, entrance: Option<((f32, f32), Duration)>) {
-        if list.is_empty() {
-            return self.clear();
-        }
         if !self.healthy() {
             self.recover();
         }
-        if self.wanted == list && entrance.is_none() {
+        if self.wanted == list {
             return;
         }
         self.apply(list, radius, true);
         let mut rebuilt = false;
         loop {
-            if let Some(t) = &self.tree {
-                t.reset_motion();
-                self.origin = None;
-                if let Some((at, time)) = entrance.filter(|(_, time)| !time.is_zero()) {
-                    if t.pop(at, time, true).is_ok() {
-                        self.origin = Some(at);
-                    } else {
-                        t.reset_motion();
-                    }
-                }
-            }
             let ok = self.tree.as_ref().is_none_or(|t| unsafe { t.dev.Commit() }.is_ok());
             match after_commit(ok, rebuilt) {
                 Recovery::Done => break,
@@ -203,14 +144,6 @@ impl Thumbs {
         }
         self.wanted.clear();
         self.wanted.extend_from_slice(list);
-    }
-    pub fn dismiss(&mut self, time: Duration) -> bool {
-        let (Some(tree), Some(at)) = (&self.tree, self.origin.take()) else { return false };
-        if time.is_zero() || self.shown.is_empty() || self.shown.iter().any(|p| p.page.is_none()) {
-            return false;
-        }
-        self.wanted.clear();
-        tree.pop(at, time, false).and_then(|_| unsafe { tree.dev.Commit() }).is_ok()
     }
     fn apply(&mut self, list: &[(isize, Rect)], radius: f32, rounded: bool) {
         let mut old = std::mem::take(&mut self.shown);
@@ -233,7 +166,6 @@ impl Thumbs {
         self.shown.iter().any(|p| list.iter().any(|l| l.0 == p.source))
     }
     pub fn clear(&mut self) {
-        self.origin = None;
         self.wanted.clear();
         if self.shown.is_empty() {
             if !self.healthy() {
@@ -270,15 +202,16 @@ impl Thumbs {
             }
             let (w, h) = (size.cx as f32, size.cy as f32);
             let k = (at.w / w).min(at.h / h).min(1.0);
-            let q = at.center((w * k).round(), (h * k).round());
+            let q = at.center((w * k).round().max(1.0), (h * k).round().max(1.0));
             let q = rect(q.x.round(), q.y.round(), q.w, q.h);
             let whole = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
             if rounded {
                 if let (Some(f), Some(t)) = (shared(), self.tree()) {
                     const ENABLE_3D: u32 = 0x400_0000;
+                    // Windows makes it small. Shrunk by the compositor, text loses whole rows of pixels.
                     let p = DWM_THUMBNAIL_PROPERTIES {
                         dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | ENABLE_3D,
-                        rcDestination: whole,
+                        rcDestination: RECT { left: 0, top: 0, right: q.w as i32, bottom: q.h as i32 },
                         rcSource: whole,
                         opacity: 255,
                         fVisible: true.into(),
@@ -287,15 +220,15 @@ impl Thumbs {
                     let (mut v, mut id) = (std::ptr::null_mut(), 0isize);
                     if f(win, source, 2, &p, t.dev.as_raw(), &mut v, &mut id).is_ok() && !v.is_null() {
                         let v = IUnknown::from_raw(v);
-                        if let Ok(page) = place(t, &v, q, k, (w, h), radius) {
+                        if let Ok(page) = place(t, &v, q, radius) {
                             let _ = DwmUnregisterThumbnail(plain);
-                            return Some(Pic { source: src, at, fills: q, k, id, page: Some(page) });
+                            return Some(Pic { source: src, at, fills: q, id, page: Some(page) });
                         }
                         let _ = DwmUnregisterThumbnail(id);
                     }
                 }
             }
-            let p = Pic { source: src, at, fills: q, k, id: plain, page: None };
+            let p = Pic { source: src, at, fills: q, id: plain, page: None };
             p.put();
             Some(p)
         }
@@ -304,7 +237,9 @@ impl Thumbs {
 
 impl Pic {
     fn moved(mut self, at: Rect) -> Pic {
-        self.fills = self.fills.offset(at.x - self.at.x, at.y - self.at.y);
+        let q = at.center(self.fills.w, self.fills.h);
+        // Between two pixels it would be blurred.
+        self.fills = rect(q.x.round(), q.y.round(), q.w, q.h);
         self.at = at;
         self.put();
         self
@@ -313,7 +248,7 @@ impl Pic {
         let q = self.fills;
         unsafe {
             let _ = match &self.page {
-                Some(v) => v.SetTransform2(&Matrix3x2 { M11: self.k, M12: 0.0, M21: 0.0, M22: self.k, M31: q.x, M32: q.y }),
+                Some(v) => v.SetTransform2(&Matrix3x2::translation(q.x, q.y)),
                 None => {
                     let to = RECT { left: q.x as i32, top: q.y as i32, right: q.right() as i32, bottom: q.bottom() as i32 };
                     let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION, rcDestination: to, fVisible: true.into(), ..Default::default() };
@@ -324,25 +259,24 @@ impl Pic {
     }
 }
 
-fn place(t: &Tree, v: &IUnknown, at: Rect, k: f32, size: (f32, f32), radius: f32) -> Result<IDCompositionVisual2> {
+fn place(t: &Tree, v: &IUnknown, at: Rect, radius: f32) -> Result<IDCompositionVisual2> {
     unsafe {
         let v: IDCompositionVisual2 = v.cast()?;
         let clip = t.dev.CreateRectangleClip()?;
         clip.SetLeft2(0.0)?;
         clip.SetTop2(0.0)?;
-        clip.SetRight2(size.0)?;
-        clip.SetBottom2(size.1)?;
-        let q = radius / k;
-        clip.SetTopLeftRadiusX2(q)?;
-        clip.SetTopLeftRadiusY2(q)?;
-        clip.SetTopRightRadiusX2(q)?;
-        clip.SetTopRightRadiusY2(q)?;
-        clip.SetBottomLeftRadiusX2(q)?;
-        clip.SetBottomLeftRadiusY2(q)?;
-        clip.SetBottomRightRadiusX2(q)?;
-        clip.SetBottomRightRadiusY2(q)?;
+        clip.SetRight2(at.w)?;
+        clip.SetBottom2(at.h)?;
+        clip.SetTopLeftRadiusX2(radius)?;
+        clip.SetTopLeftRadiusY2(radius)?;
+        clip.SetTopRightRadiusX2(radius)?;
+        clip.SetTopRightRadiusY2(radius)?;
+        clip.SetBottomLeftRadiusX2(radius)?;
+        clip.SetBottomLeftRadiusY2(radius)?;
+        clip.SetBottomRightRadiusX2(radius)?;
+        clip.SetBottomRightRadiusY2(radius)?;
         let page = t.dev.CreateVisual()?;
-        page.SetTransform2(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: at.x, M32: at.y })?;
+        page.SetTransform2(&Matrix3x2::translation(at.x, at.y))?;
         page.SetClip(&clip)?;
         page.AddVisual(&v, false, None)?;
         t.host.AddVisual(&page, false, None)?;
@@ -378,7 +312,3 @@ mod tests {
         assert!(!settled(true, &[], &a));
     }
 }
-
-#[cfg(test)]
-#[path = "../../../test/preview.rs"]
-mod preview;

@@ -117,7 +117,7 @@ def pointer(s, mv, x, y, k, press=0.0, alpha=1.0):
 
 # ---- the bar --------------------------------------------------------------------------------
 ORDER = ['cpu', 'status', 'pill', 'apps', 'ai']
-WID = dict(cpu=207, status=293, apps=388, ai=40)
+WID = dict(cpu=135, status=293, apps=388, ai=40)
 PCX = 960.0
 CY = 1049.0
 
@@ -342,7 +342,7 @@ def old(s, t):
         j = [q for q in ICONS if not q['key'].startswith('dot')].index(sp)
         x = f(640 + j * 46)
         s.pic(m @ around(x, 1056, S(zz)), LAY + 'violet/' + sp['file'], (x - 13, 1043, 26, 26), a * 0.82, sat=0.0, clip=tuple(box), clipr=r)
-    for n, x, w in (('status', 1140, 293), ('cpu', 406, 207)):
+    for n, x, w in (('status', 1140, 293), ('memory', 480, 133)):
         k = f(x + w / 2)
         s.pic(
             m @ around(k, 1056, S(zz)),

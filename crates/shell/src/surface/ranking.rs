@@ -39,13 +39,13 @@ impl Rows {
         let kids = scroller.Children()?;
         let mut old = std::mem::take(&mut self.0);
         let initial = old.is_empty();
-        self.0.reserve(cx.st.programs.len());
+        self.0.reserve(cx.st.top.len());
         let first = (scroll / PROGRAM_ROW).floor() as usize;
         let end = ((scroll + area.h) / PROGRAM_ROW).ceil() as usize;
         let nearby = first.saturating_sub(6)..end + 6;
         let k = cx.scale;
         let y = |i: usize| (i as f32 * PROGRAM_ROW * k).round();
-        for (rank, app) in cx.st.programs.iter().enumerate() {
+        for (rank, app) in cx.st.top.iter().enumerate() {
             let (key, row) = old.remove_entry(&app.exe).unwrap_or_else(|| (app.exe.clone(), Row { rank, layer: None }));
             let row = self.0.entry(key).or_insert(row);
             let previous = std::mem::replace(&mut row.rank, rank);
