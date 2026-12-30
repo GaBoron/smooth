@@ -221,6 +221,29 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     })
 }
 
+/// Live rate limits returned by `https://chatgpt.com/backend-api/wham/usage`.
+pub fn codex_usage(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let limits = v.get("rate_limit")?;
+    let mut windows = vec![];
+    for (k, default_len) in [("primary_window", 5 * 3600), ("secondary_window", 7 * DAY)] {
+        let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
+        let used = num(w, &["used_percent", "usedPercent"])?.clamp(0.0, 100.0) as f32;
+        let long = num(w, &["limit_window_seconds"])
+            .map(secs)
+            .or_else(|| num(w, &["window_minutes"]).map(|m| length(Some(m))))
+            .filter(|l| *l > 0)
+            .unwrap_or(default_len);
+        let resets_at = num(w, &["reset_at", "resets_at", "resetsAt"])
+            .map(secs)
+            .or_else(|| num(w, &["reset_after_seconds", "resets_in_seconds"]).map(|t| seen + secs(t)))
+            .unwrap_or(0);
+        windows.push(Window { label: String::new(), used, resets_at, length: long });
+    }
+    let spare = v.pointer("/rate_limit_reset_credits/available_count").and_then(Value::as_u64).unwrap_or(0) as u32;
+    (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare })
+}
+
 /// One of the files in which T3 Code keeps what it knows about a provider.
 pub fn t3(json: &str) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -511,6 +534,24 @@ mod tests {
         let plan = newest_codex(&files, Some(115), |s| Some(s.as_bytes().to_vec())).unwrap();
         assert_eq!(plan.seen, 180);
         assert_eq!(plan.windows[0].used, 4.0);
+    }
+    #[test]
+    fn reads_codex_live_usage() {
+        let j = r#"{
+            "plan_type": "plus",
+            "rate_limit": {
+                "allowed": true,
+                "limit_reached": false,
+                "primary_window": {"used_percent": 12.5, "limit_window_seconds": 18000, "reset_after_seconds": 10000, "reset_at": 1700005000},
+                "secondary_window": {"used_percent": 34, "limit_window_seconds": 604800, "reset_after_seconds": 500000}
+            },
+            "rate_limit_reset_credits": {"available_count": 2, "applicable_available_count": 1}
+        }"#;
+        let p = codex_usage(j, 1_700_000_000).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen, p.spare), ("codex", "Codex", "Codex", 1_700_000_000, 2));
+        assert_eq!(p.windows, [win(12.5, 1_700_005_000, 18000), win(34.0, 1_700_500_000, 7 * DAY)]);
+        assert_eq!(codex_usage(r#"{"rate_limit":{}}"#, 0), None);
+        assert_eq!(codex_usage("nope", 0), None);
     }
     #[test]
     fn says_it_once() {

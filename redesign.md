@@ -105,13 +105,14 @@
 
 ---
 
-### 10. AI 额度会话读取修复（Windows NTFS `mtime` 滞后）
+### 10. Codex 额度实时拉取与会话读取优化
 
 - **改动内容**：
-  - `crates/core/src/usage.rs` 移除 `newest_codex` 中基于文件 `mtime` 的提前 `break`，避免 Windows NTFS 对持续打开写入的会话文件延迟刷新 `LastWriteTime` 时跳过包含更新 `timestamp` 的会话，并补充单测 `stale_mtime_does_not_hide_newer_reading`。
-  - `crates/shell/src/jobs.rs` 将会话扫描范围扩大到最近 14 个日期目录、前 24 个文件，并通过 `SeekFrom::End(0)` 获取打开句柄的实时文件尾长度。
+  - `crates/platform/src/web.rs` 新增 `get_with_headers` / `fetch_with_headers`（支持校验并附带自定义请求头）与 `http_status` 状态码解析，并补充单测 `headers_are_formatted_and_validated`。
+  - `crates/core/src/usage.rs` 新增 `usage::codex_usage(json, seen)`，解析 `https://chatgpt.com/backend-api/wham/usage` 返回的实时 `rate_limit`（`primary_window` / `secondary_window`）与 `rate_limit_reset_credits.available_count`，并补充单测 `reads_codex_live_usage`；同时保留并优化本地会话读取（移除 `newest_codex` 中基于文件 `mtime` 的提前 `break`，避免 Windows NTFS 对持续打开写入的会话文件延迟刷新 `LastWriteTime` 时跳过包含更新 `timestamp` 的会话，附单测 `stale_mtime_does_not_hide_newer_reading`）。
+  - `crates/shell/src/jobs.rs` 新增 `codex_live()` 与 `CodexUsageCache`：读取 `%CODEX_HOME%\auth.json`（默认 `%USERPROFILE%\.codex\auth.json`）中的 `tokens.access_token` 与 `tokens.account_id` 后台静默拉取实时额度，与本地会话读数经 `usage::merge` 取最新 `seen` 合并；成功缓存 175 秒，任一额度窗口越过 `resets_at` 后（冷却 15 秒）或 `auth.json` 变更时立即失效重拉，网络异常/429/401 分级退避且离线或无 OAuth 令牌时无感回退本地会话（会话扫描最近 14 个日期目录、前 24 个文件，通过 `SeekFrom::End(0)` 读取实时文件尾长度），附单测 `codex_usage_cache_refreshes_on_reset_and_auth_change`。
 - **上游对照点**：
-  - 若上游改为不再依赖 `mtime` 提前截断或改用直接索引读取会话额度：验证窗口刷新实时更新后跟随上游。
+  - 若上游原生接入 Codex 实时额度接口或不再仅依赖本地会话文件：验证空闲跨窗口重置后实时刷新与多端同步后跟随上游。
 
 ---
 

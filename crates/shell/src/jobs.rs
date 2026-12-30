@@ -420,6 +420,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         let home = cfg.codex.then(codex_home).flatten();
         let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));
         if let Some(home) = &home {
+            all.extend(codex_live(home, codex_since));
             all.extend(codex(home.join("sessions"), codex_since));
         }
         if cfg.antigravity {
@@ -557,6 +558,117 @@ fn antigravity() -> Option<Plan> {
     result
 }
 
+const CODEX_LIVE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
+const CODEX_LIVE_OK_TTL: Duration = Duration::from_secs(175);
+const CODEX_LIVE_RESET_COOLDOWN: Duration = Duration::from_secs(15);
+const CODEX_LIVE_STALE_RETRY: Duration = Duration::from_secs(60);
+const CODEX_LIVE_MISS_RETRY: Duration = Duration::from_secs(15);
+const CODEX_LIVE_RATE_LIMIT_RETRY: Duration = Duration::from_secs(600);
+const CODEX_LIVE_AUTH_RETRY: Duration = Duration::from_secs(1800);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodexLiveError {
+    Transient,
+    RateLimited,
+    Unauthorized,
+}
+
+struct CodexUsageCache {
+    auth_since: Option<i64>,
+    at: Instant,
+    ttl: Duration,
+    plan: Option<Plan>,
+}
+
+impl CodexUsageCache {
+    fn cached(&self, auth_since: Option<i64>, now: Instant, now_unix: i64) -> Option<Option<Plan>> {
+        if self.auth_since != auth_since {
+            return None;
+        }
+        let elapsed = now.saturating_duration_since(self.at);
+        if elapsed >= self.ttl {
+            return None;
+        }
+        if elapsed >= CODEX_LIVE_RESET_COOLDOWN {
+            if let Some(plan) = &self.plan {
+                if plan.windows.iter().any(|w| w.resets_at > 0 && plan.seen < w.resets_at && now_unix >= w.resets_at) {
+                    return None;
+                }
+            }
+        }
+        Some(self.plan.clone())
+    }
+    fn record(auth_since: Option<i64>, prev: Option<Plan>, now: Instant, outcome: Result<Plan, CodexLiveError>) -> (Self, Option<Plan>) {
+        let (plan, ttl) = match outcome {
+            Ok(plan) => (Some(plan), CODEX_LIVE_OK_TTL),
+            Err(CodexLiveError::Unauthorized) => (None, CODEX_LIVE_AUTH_RETRY),
+            Err(CodexLiveError::RateLimited) => (prev, CODEX_LIVE_RATE_LIMIT_RETRY),
+            Err(CodexLiveError::Transient) => {
+                let retry = if prev.is_some() { CODEX_LIVE_STALE_RETRY } else { CODEX_LIVE_MISS_RETRY };
+                (prev, retry)
+            }
+        };
+        (Self { auth_since, at: now, ttl, plan: plan.clone() }, plan)
+    }
+}
+
+fn codex_auth(home: &std::path::Path) -> Option<(String, Option<String>)> {
+    let text = std::fs::read_to_string(home.join("auth.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let tokens = v.get("tokens")?;
+    let access = tokens.get("access_token")?.as_str()?.trim();
+    if access.is_empty() {
+        return None;
+    }
+    let account = tokens.get("account_id").and_then(serde_json::Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    Some((access.to_string(), account))
+}
+
+fn codex_live(home: &std::path::Path, since: Option<i64>) -> Option<Plan> {
+    static KEPT: Mutex<Option<CodexUsageCache>> = Mutex::new(None);
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    let now_unix = os::util::now();
+    {
+        let kept = KEPT.lock().unwrap();
+        if let Some(entry) = kept.as_ref() {
+            if let Some(plan) = entry.cached(since, Instant::now(), now_unix) {
+                return plan;
+            }
+        }
+        if BUSY.swap(true, SeqCst) {
+            return kept.as_ref().filter(|e| e.auth_since == since).and_then(|e| e.plan.clone());
+        }
+    }
+    struct BusyGuard;
+    impl Drop for BusyGuard {
+        fn drop(&mut self) {
+            BUSY.store(false, SeqCst);
+        }
+    }
+    let _busy = BusyGuard;
+    let Some((access, account)) = codex_auth(home) else {
+        return None;
+    };
+    let bearer = format!("Bearer {access}");
+    let mut headers = vec![("Authorization", bearer.as_str()), ("Accept", "application/json")];
+    if let Some(id) = account.as_deref() {
+        headers.push(("ChatGPT-Account-Id", id));
+    }
+    let outcome = match os::web::get_with_headers(CODEX_LIVE_URL, &headers) {
+        Ok(body) => usage::codex_usage(&body, os::util::now()).ok_or(CodexLiveError::Transient),
+        Err(e) => match os::web::http_status(&e) {
+            Some(401 | 403) => Err(CodexLiveError::Unauthorized),
+            Some(429) => Err(CodexLiveError::RateLimited),
+            _ => Err(CodexLiveError::Transient),
+        },
+    };
+    let mut kept = KEPT.lock().unwrap();
+    let prev = kept.as_ref().filter(|e| e.auth_since == since).and_then(|e| e.plan.clone());
+    let (entry, result) = CodexUsageCache::record(since, prev, Instant::now(), outcome);
+    *kept = Some(entry);
+    result
+}
+
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
 }
@@ -650,5 +762,35 @@ mod tests {
         assert_eq!(res.as_ref(), Some(&plan));
         assert_eq!(stale.cached(t0 + Duration::from_secs(59)), Some(Some(plan)));
         assert_eq!(stale.cached(t0 + Duration::from_secs(60)), None);
+    }
+
+    #[test]
+    fn codex_usage_cache_refreshes_on_reset_and_auth_change() {
+        let t0 = Instant::now();
+        let plan = Plan {
+            id: "codex".into(),
+            name: "Codex".into(),
+            maker: "Codex".into(),
+            windows: vec![smooth_core::usage::Window { label: String::new(), used: 80.0, resets_at: 1000, length: 18000 }],
+            seen: 900,
+            spare: 0,
+        };
+        let (ok, res) = CodexUsageCache::record(Some(10), None, t0, Ok(plan.clone()));
+        assert_eq!(res.as_ref(), Some(&plan));
+        assert_eq!(ok.cached(Some(10), t0 + Duration::from_secs(100), 999), Some(Some(plan.clone())));
+        // Crossing resets_at after cooldown invalidates early so the freshly reset quota is fetched right away.
+        assert_eq!(ok.cached(Some(10), t0 + Duration::from_secs(10), 1000), Some(Some(plan.clone())));
+        assert_eq!(ok.cached(Some(10), t0 + Duration::from_secs(15), 1000), None);
+        // Changing auth.json invalidates immediately.
+        assert_eq!(ok.cached(Some(11), t0 + Duration::from_secs(1), 950), None);
+        // Rate limit backs off while keeping stale plan; auth error drops stale plan and backs off longer.
+        let (rl, res) = CodexUsageCache::record(Some(10), Some(plan.clone()), t0, Err(CodexLiveError::RateLimited));
+        assert_eq!(res.as_ref(), Some(&plan));
+        assert_eq!(rl.cached(Some(10), t0 + Duration::from_secs(599), 950), Some(Some(plan)));
+        assert_eq!(rl.cached(Some(10), t0 + Duration::from_secs(600), 950), None);
+        let (unauth, res) = CodexUsageCache::record(Some(10), None, t0, Err(CodexLiveError::Unauthorized));
+        assert_eq!(res, None);
+        assert_eq!(unauth.cached(Some(10), t0 + Duration::from_secs(1799), 950), Some(None));
+        assert_eq!(unauth.cached(Some(10), t0 + Duration::from_secs(1800), 950), None);
     }
 }
