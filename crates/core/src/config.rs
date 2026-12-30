@@ -465,7 +465,6 @@ pub struct Look {
     pub marquee: bool,
     pub saving: Saving,
     pub album_colour: bool,
-    pub spw_lyrics: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1127,7 +1126,6 @@ impl Default for Look {
             saving: Saving::Windows,
             marquee: true,
             album_colour: true,
-            spw_lyrics: true,
         }
     }
 }

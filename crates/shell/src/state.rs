@@ -657,7 +657,6 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
-    pub spw: smooth_core::spw_lyrics::SpwLyricsState,
     /// Since when it has been silent.
     pub silent: Option<Instant>,
     pub players: Vec<os::media::Player>,
@@ -883,7 +882,6 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
-            spw: Default::default(),
             silent: None,
             players: vec![],
             cover: None,
@@ -1352,13 +1350,13 @@ impl State {
     pub fn pill_rest(&self) -> Pill {
         if self.timer.is_some() {
             Pill::Timer
-        } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) || (self.cfg.look.spw_lyrics && self.spw.is_advancing()) {
+        } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if (self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now())) || (self.cfg.look.spw_lyrics && self.spw.active) {
+        } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
             Pill::Media
         } else {
             Pill::Idle
@@ -1503,23 +1501,6 @@ impl State {
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
-    pub fn epoch_ms() -> i64 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
-    }
-    /// Whether live lyrics from SPW Lyrics should be shown in the media pill.
-    pub fn spw_lyrics_active(&self) -> bool {
-        if !self.cfg.look.spw_lyrics || !self.spw.active || !self.spw.lyrics_available {
-            return false;
-        }
-        match &self.track {
-            None => true,
-            Some(t) => {
-                t.app.to_ascii_lowercase().contains("salt")
-                    || (!self.spw.title.is_empty() && t.title.eq_ignore_ascii_case(&self.spw.title))
-                    || (!t.playing && self.spw.playing)
-            }
-        }
-    }
     /// Visible windows of other apps on the same screen as `target`, to minimise on switch.
     /// When `keep` is set, that window and other windows of the same app or process stay visible.
     pub fn others_to_hide(&self, id: &str, target: isize, keep: Option<isize>) -> Vec<isize> {
@@ -1599,6 +1580,7 @@ pub mod tests {
             aumid: aumid.into(),
             title: "Hi".into(),
             body: body.into(),
+            silent: false,
             at,
             face: None,
             click: None,
@@ -1688,7 +1670,7 @@ pub mod tests {
     fn a_stale_notification_click_cannot_open_a_different_toast() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let note =
-            |id| os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+            |id| os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), silent: false, at: 0, face: None, click: None, source: None, tray: None, asks: false };
         st.notes.push(note(1));
         st.toast = Some(Toast { note: note(2), until: Instant::now(), to: To::Sender });
         assert_eq!(st.note(1), Some(&note(1)));
@@ -1720,7 +1702,7 @@ pub mod tests {
     #[test]
     fn news_is_in_the_pill_or_on_a_card() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), silent: false, at: 0, face: None, click: None, source: None, tray: None, asks: false };
         st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
         assert!(st.pill(1) == Pill::Toast && st.card(1).is_none());
         st.cfg.alerts.card = Corner::TopRight;

@@ -6,7 +6,7 @@ use smooth_core::color::Color;
 use smooth_core::Rect;
 
 /// Words in the name of a service, and its outlines: `x y x y;x y`.
-const MARKS: [(&str, &str); 9] = [
+const MARKS: [(&str, &str); 10] = [
     (
         "claude|anthropic",
         "47 160 94 133 95 131 94 130 11 126 5 125 0 118 1 114 5 111 95 118 96 116 93 114 44 81 24 67 20 62 18 52 25 45 36 46 93 89 94 88 94 87 79 60 58 25 55 11 63 1 67 0 77 1 81 5 \
@@ -49,6 +49,11 @@ const MARKS: [(&str, &str); 9] = [
         "110 193 116 208 118 216 119 224 120 240 120 232 122 216 124 208 129 193 141 173 155 155 173 141 193 130 208 124 216 122 232 120 240 120 224 119 208 116 201 114 193 111 179 \
          104 167 95 155 85 145 73 136 61 129 47 124 32 121 16 120 0 119 16 118 24 116 32 110 47 99 67 85 85 73 95 61 104 47 111 32 116 24 118 16 119 0 120 16 121 32 124 39 127 54 \
          133 67 141 79 150 95 167 103 179",
+    ),
+    (
+        "antigravity",
+        "120 20 130 23 140 31 151 45 165 69 182 102 200 140 214 174 221 193 222 203 217 212 208 218 197 219 186 214 174 203 158 184 143 166 131 154 120 149 109 154 97 166 82 184 \
+         66 203 54 214 43 219 32 218 23 212 18 203 19 193 26 174 40 140 58 102 75 69 89 45 100 31 110 23",
     ),
     (
         "mistral",
@@ -107,7 +112,7 @@ mod tests {
     }
     #[test]
     fn services_are_known_by_their_names() {
-        assert!(["Claude", "OpenAI API", "GitHub Copilot", "Mistral Vibe", "DeepSeek"].iter().all(|m| known(m).is_some()));
+        assert!(["Claude", "OpenAI API", "GitHub Copilot", "Mistral Vibe", "DeepSeek", "Antigravity"].iter().all(|m| known(m).is_some()));
         assert!(known("Budget").is_none() && known("").is_none());
     }
 }

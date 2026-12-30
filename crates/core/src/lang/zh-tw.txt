@@ -954,5 +954,3 @@ Refresh icon cache = 重新整理圖示快取
 Hide other windows when switching apps = 切換應用程式時隱藏其他視窗
 Minimises other apps on the same screen when you switch from the bar = 從工具列切換應用程式時最小化同一螢幕上的其他應用程式
 Reads quota from the local Antigravity CLI = 從本機 Antigravity CLI 讀取額度
-Salt Player word-by-word lyrics = Salt Player 逐字歌詞
-Show live lyrics from SPW Lyrics in the pill = 在膠囊中顯示來自 SPW Lyrics 的即時逐字歌詞

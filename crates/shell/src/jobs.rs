@@ -47,7 +47,6 @@ pub enum Msg {
     StartPins(Option<Vec<smooth_core::tasks::Shortcut>>),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
-    SpwLyrics(os::spw::Event),
     Players(Vec<os::media::Player>),
     /// Recordings of the song with that key; `None` if nobody answered.
     Songs(String, Option<Vec<Song>>),

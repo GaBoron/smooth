@@ -81,8 +81,6 @@ pub enum Tick {
     Line,
     /// Ask for the words of what has been playing for a moment.
     Lyrics,
-    /// The next word-by-word SPW lyric line starts or ends.
-    SpwLyric,
     /// A shortcut has rested over another shortcut.
     StartGroup,
     /// The pointer left a preview.
@@ -228,7 +226,6 @@ struct Devices {
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
-    pub spw: os::spw::Handle,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
@@ -467,7 +464,6 @@ impl App {
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
-            spw: os::spw::start(st.cfg.look.spw_lyrics, link.post(Msg::SpwLyrics)),
             net: net::start(link.post(Msg::Net), link.post(|()| Msg::Device)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
@@ -890,16 +886,6 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        if self.visible && !self.game && self.st.spw_lyrics_active() && self.st.pill_rest() == Pill::Media {
-            if let Some(ms) = self.st.spw.next_change_in_ms(State::epoch_ms()) {
-                self.cancel(Tick::SpwLyric);
-                self.after(Tick::SpwLyric, ms);
-            } else {
-                self.cancel(Tick::SpwLyric);
-            }
-        } else {
-            self.cancel(Tick::SpwLyric);
-        }
         // Also during a game: a screen that it covers shows no wave, and the others are still looked at. While the keys of
         // the music are there, the wave is only away for a moment.
         let wave = self.st.keys.is_some() || self.screens.iter().any(|s| s.has_wave());
@@ -1045,9 +1031,6 @@ impl App {
             Tick::Peek => self.peek_now(),
             Tick::Line => self.dirty |= topic::MEDIA,
             Tick::Lyrics => self.ask_lyrics(),
-            Tick::SpwLyric => {
-                self.dirty |= topic::MEDIA;
-            }
             // Nothing may change between press and release.
             Tick::Keys if !matches!(self.grab, crate::input::Grab::None) => self.after(Tick::Keys, 140),
             Tick::Keys => {
@@ -1600,16 +1583,6 @@ impl App {
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
-            }
-            Msg::SpwLyrics(ev) => {
-                let changed = match ev {
-                    os::spw::Event::Snapshot { json, reset_baseline } => st.spw.apply_snapshot(&json, reset_baseline),
-                    os::spw::Event::Playback(json) => st.spw.apply_playback(&json),
-                    os::spw::Event::Disconnected => st.spw.clear(),
-                };
-                if changed {
-                    self.dirty |= topic::MEDIA | topic::PILL;
-                }
             }
             Msg::Track(t) => {
                 if st.between_songs(t.as_ref(), self.shown.panel.is_some() || st.keys.is_some()) {
@@ -3560,13 +3533,6 @@ impl App {
         if was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
-            }
-            if was.look.spw_lyrics != now.look.spw_lyrics {
-                self.to.spw.set_enabled(now.look.spw_lyrics);
-                if !now.look.spw_lyrics {
-                    self.st.spw.clear();
-                }
-                self.dirty |= topic::MEDIA | topic::PILL;
             }
             self.look();
             if (was.look.glass, was.look.saving) != (now.look.glass, now.look.saving) {

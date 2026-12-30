@@ -5,7 +5,7 @@ use crate::state::{Act, Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Karaoke, Lens, Marquee, Verse, Wave};
+use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
 use smooth_compose::reading::reads_rtl;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
@@ -475,8 +475,6 @@ pub struct Page {
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
-    karaoke: Option<(Rect, u64, u64, Karaoke)>,
-    leaving_karaoke: Vec<(Karaoke, Instant)>,
     verse: Option<(Rect, String, Verse)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
@@ -513,8 +511,6 @@ impl Page {
             caret: None,
             wave: None,
             marquee: None,
-            karaoke: None,
-            leaving_karaoke: vec![],
             verse: None,
             sprites: HashMap::new(),
             gone: vec![],
@@ -731,39 +727,6 @@ impl Page {
             None => {
                 if let Some(v) = self.verse.take() {
                     self.part_out(cx, v.2.visual.cast()?, soft)?;
-                }
-            }
-        }
-        match self.out.karaoke.clone() {
-            Some((r, spec)) => {
-                let r = px(r, k);
-                if self.karaoke.as_ref().is_none_or(|m| m.0 != r || m.1 != spec.key) {
-                    let prev_line = self.karaoke.as_ref().map(|m| m.2);
-                    let line_switched = prev_line.is_some_and(|old_line| old_line != spec.line_key);
-                    if let Some((_, _, _, old_k)) = self.karaoke.take() {
-                        if line_switched && !spec.reduced_motion {
-                            let out = old_k.exit(k, false)?;
-                            self.leaving_karaoke.push((old_k, Instant::now() + out));
-                        } else {
-                            self.drop_part(&old_k.visual);
-                        }
-                    }
-                    let m = Karaoke::new(cx.gfx, r, k, &spec)?;
-                    kids.InsertAtTop(&m.visual)?;
-                    if line_switched || prev_line.is_none() {
-                        m.enter(k, spec.reduced_motion)?;
-                    }
-                    self.karaoke = Some((r, spec.key, spec.line_key, m));
-                }
-            }
-            None => {
-                if let Some((_, _, _, old_k)) = self.karaoke.take() {
-                    if !cx.motion.reduced {
-                        let out = old_k.exit(k, false)?;
-                        self.leaving_karaoke.push((old_k, Instant::now() + out));
-                    } else {
-                        self.drop_part(&old_k.visual);
-                    }
                 }
             }
         }
@@ -1207,16 +1170,7 @@ impl Page {
             }
             now < *t
         });
-        let root = &self.root;
-        self.leaving_karaoke.retain(|(k_vis, t)| {
-            if now >= *t {
-                if let Ok(v) = k_vis.visual.cast::<Visual>() {
-                    let _ = root.Children().and_then(|c| c.Remove(&v));
-                }
-            }
-            now < *t
-        });
-        self.gone.iter().map(|g| g.2).chain(self.leaving_karaoke.iter().map(|g| g.1)).min()
+        self.gone.iter().map(|g| g.2).min()
     }
 }
 

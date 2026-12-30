@@ -246,8 +246,6 @@ pub struct Out {
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
-    /// Word-by-word karaoke lyric line swept on the compositor.
-    pub karaoke: Option<(Rect, smooth_compose::parts::KaraokeSpec)>,
     /// A line that changes now and then, as the words of a song do: each gives way to the next.
     pub verse: Option<(Rect, String, TextStyle)>,
     /// What belongs in the middle of the scrolled part.

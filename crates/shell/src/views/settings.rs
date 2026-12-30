@@ -362,7 +362,6 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.marquee",
             "look.saving",
             "look.album_colour",
-            "look.spw_lyrics",
         ],
         Page::Bar => &[
             "bar.edge",
@@ -605,7 +604,6 @@ fn look(l: &mut List) {
     if own {
         accent(l);
         l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
-        l.toggle(tr("Salt Player word-by-word lyrics"), tr("Show live lyrics from SPW Lyrics in the pill"), cfg.look.spw_lyrics, |c| c.look.spw_lyrics ^= true);
     }
     let font = Some(cfg.look.font.as_str()).filter(|f| !f.is_empty()).unwrap_or(tr("Like Windows"));
     let wide = l.ui.p.measure(font, 13.0, 600).max(100.0);
