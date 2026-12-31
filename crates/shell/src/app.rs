@@ -2019,6 +2019,7 @@ impl App {
     }
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
+        wins::snap::configure(self.st.cfg.bar.snap_windows, self.st.moves());
         let sys = self.st.look;
         smooth_core::i18n::set_language(smooth_core::i18n::resolve(&self.st.cfg.general.language, sys.language));
         smooth_core::i18n::set_typed(&util::typed_languages());
@@ -3536,6 +3537,7 @@ impl App {
             return;
         }
         self.unsaved.config = true;
+        wins::snap::configure(now.bar.snap_windows, self.st.moves());
         self.after(Tick::Save, 400);
         if was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons {
             if was.look.font != now.look.font {

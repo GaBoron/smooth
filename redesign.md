@@ -64,3 +64,8 @@
 - **改动内容**：
   - `crates/shell/src/state.rs` 新增 `Act::RefreshIcons`，`crates/shell/src/acts.rs` 清理 `st.icons` 中非托盘图标（保留 `tray:`）与 `st.wanted` 并标记 `topic::ICONS` 触发重新加载；`crates/shell/src/views/mod.rs` 为 `What::Widget(Island::Ai)` 补齐 `topic::ICONS` 订阅。
   - `crates/shell/src/views/menu.rs` 在应用右键菜单（`Menu::App`）与工具栏右键菜单（`Menu::Bar`）中新增「刷新图标缓存」项，并补齐中文词条。
+
+### 7. 窗口相互吸附
+
+- 「设置 → 应用和窗口 → 窗口相互吸附」默认开启。拖动同一显示器内可调整大小的普通窗口，靠近另一个窗口的边缘时会出现半透明连接。松手后左右吸附的窗口等高，上下吸附的窗口等宽，动画遵循外观设置。
+- 右侧窗口下方再接一个窗口时，左侧窗口会延伸到新的底边。拖动公共边缘可同时调整两侧窗口，拖走单个窗口即可解除它的联动。组合只在本次运行中保留。

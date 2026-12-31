@@ -952,5 +952,7 @@ km/h = km/h
 Auto = 自动
 Refresh icon cache = 刷新图标缓存
 Hide other windows when switching apps = 切换应用时隐藏其他窗口
+Snap windows together = 窗口相互吸附
+Drag windows close to align them and resize shared edges together = 拖近窗口后松手对齐，拖动公共边缘可联动调整大小
 Minimises other apps on the same screen when you switch from the bar = 从工具栏切换应用时最小化同一屏幕上的其他应用
 Reads quota from the local Antigravity CLI = 从本地 Antigravity CLI 读取额度
