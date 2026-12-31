@@ -3,7 +3,7 @@ use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Count, Island, Showing, Units};
-use smooth_core::date::{Date, DAY};
+use smooth_core::date::{minutes, Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
@@ -467,7 +467,7 @@ const HEAD: f32 = 30.0;
 const LIMIT: f32 = 44.0;
 const LINE: f32 = 20.0;
 /// Two limits side by side.
-const PAIR: f32 = 32.0;
+const PAIR: f32 = 52.0;
 /// The worst that is about to happen to an account.
 fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
@@ -556,6 +556,12 @@ fn limit_bar(ui: &Ui, bar: Rect, w: &Window) {
         ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, bar.h + 4.0), 1.0, c.text.alpha(0.55));
     }
 }
+fn reset_time(st: &State, resets_at: i64) -> String {
+    let local = smooth_platform::util::to_local(resets_at);
+    let day = Date::of(local);
+    format!("{:02}-{:02} {}", day.m, day.d, st.clock(minutes(local)))
+}
+
 fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     let (mut head, mut q) = service(ui, r, &group[0].maker);
@@ -581,10 +587,14 @@ fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
                 let name = window_name(&w);
                 let long = ui.p.measure(&name, 12.5, 400) + 6.0;
                 ui.text(&name, t.cut_left(long), 12.5, 400, c.dim);
-                // Of a limit on spending the sum says more than the time.
-                let more = w.money(st.cfg.ai.shown(v)).map(|m| m.text()).or_else(|| (w.resets_at > now).then(|| span(w.resets_at - now)));
-                ui.text(&more.unwrap_or_default(), t, 12.0, 400, c.faint);
+                if let Some(m) = w.money(st.cfg.ai.shown(v)) {
+                    ui.text(&m.text(), t, 12.0, 400, c.faint);
+                }
                 limit_bar(ui, rect(r.x, r.y + 22.0, r.w, 5.0), &w);
+                if w.resets_at > now {
+                    let when = format!("{} · {}", span(w.resets_at - now), reset_time(st, w.resets_at));
+                    ui.text(&when, rect(r.x, r.y + 29.0, r.w, 18.0), 11.5, 400, c.faint);
+                }
             }
         }
         q.cut_top(NEXT);
@@ -627,7 +637,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),
-            1.. => tr("resets in {}").replace("{}", &span(left)),
+            1.. => format!("{} · {}", tr("resets in {}").replace("{}", &span(left)), reset_time(st, w.resets_at)),
             _ => tr("just reset").into(),
         };
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
