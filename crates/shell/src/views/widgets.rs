@@ -556,10 +556,17 @@ fn limit_bar(ui: &Ui, bar: Rect, w: &Window) {
         ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, bar.h + 4.0), 1.0, c.text.alpha(0.55));
     }
 }
-fn reset_time(st: &State, resets_at: i64) -> String {
+fn reset_time(st: &State, resets_at: i64, now: i64) -> String {
+    if resets_at == 0 {
+        return String::new();
+    }
+    if resets_at <= now {
+        return tr("just reset").into();
+    }
     let local = smooth_platform::util::to_local(resets_at);
     let day = Date::of(local);
-    format!("{:02}-{:02} {}", day.m, day.d, st.clock(minutes(local)))
+    let remaining = tr("in {}").replace("{}", &span(resets_at - now));
+    format!("{remaining} · {:02}-{:02} {}", day.m, day.d, st.clock(minutes(local)))
 }
 
 fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
@@ -591,9 +598,10 @@ fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
                     ui.text(&m.text(), t, 12.0, 400, c.faint);
                 }
                 limit_bar(ui, rect(r.x, r.y + 22.0, r.w, 5.0), &w);
-                if w.resets_at > now {
-                    let when = format!("{} · {}", span(w.resets_at - now), reset_time(st, w.resets_at));
-                    ui.text(&when, rect(r.x, r.y + 29.0, r.w, 18.0), 11.5, 400, c.faint);
+                if w.resets_at != 0 {
+                    let when = reset_time(st, w.resets_at, now);
+                    let size = 11.5 * (r.w / (ui.p.measure(&when, 11.5, 400) + 2.0)).min(1.0);
+                    ui.text(&when, rect(r.x, r.y + 29.0, r.w, 18.0), size, 400, c.faint);
                 }
             }
         }
@@ -634,12 +642,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let shown = st.cfg.ai.shown(v);
         let mut t = l.cut_top(20.0);
         ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
-        let left = w.resets_at - now;
-        let when = match left {
-            _ if w.resets_at == 0 => String::new(),
-            1.. => format!("{} · {}", tr("resets in {}").replace("{}", &span(left)), reset_time(st, w.resets_at)),
-            _ => tr("just reset").into(),
-        };
+        let when = reset_time(st, w.resets_at, now);
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
         ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
         let name = window_name(&w);
