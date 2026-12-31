@@ -272,7 +272,7 @@ fn on_bar(st: &State) -> impl Iterator<Item = (&Plan, Vec<Window>)> {
 /// Limits around each other, the first one outside, in this colour until one is nearly used up.
 fn limit_rings(ui: &Ui, r: Rect, all: &[Window], radius: f32, width: f32, quiet: Color) {
     let (ai, now) = (&ui.st.cfg.ai, utc(ui.st));
-    let gap = 1.4;
+    let gap = 2.6;
     for (i, w) in all.iter().enumerate() {
         let (c, v) = (&ui.c, w.used / 100.0);
         let col = if v > 0.8 { load_color(c, v) } else { quiet };
@@ -286,7 +286,7 @@ fn limit_rings(ui: &Ui, r: Rect, all: &[Window], radius: f32, width: f32, quiet:
             let y = r.cy() - radius * cos;
             // Share the gap between adjacent outlines so aligned dots stay separate.
             ui.p.circle(x, y, (width + gap) / 2.0, c.solid);
-            ui.p.circle(x, y, width / 2.0 + 0.15, c.text);
+            ui.p.circle(x, y, width / 2.0 + 0.6, c.text);
         }
     }
 }
@@ -872,12 +872,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             // Small things, quiet until a limit is nearly used up. The rest is a click away.
             let quiet = matches!(cfg.detail, Detail::Rings | Detail::Apart);
             let marks = matches!(cfg.detail, Detail::Apart | Detail::Marks);
-            // The rings, their lines, and the mark in them.
-            let (size, width, mark) = match (marks, cfg.both) {
-                (true, true) => (29.0, 2.2, 11.0),
-                (true, false) => (26.0, 2.3, 13.0),
-                (false, both) if quiet || both => (23.5, 2.3, 0.0),
-                _ => (20.0, 3.0, 0.0),
+            // Leave room for the pace dots above and below the outer arc.
+            let (size, width, mark) = match (cfg.detail, cfg.both) {
+                (_, true) => (35.0, 3.4, 13.0),
+                (Detail::Rings, false) => (35.0, 3.0, 0.0),
+                _ => (31.0, 3.6, 16.0),
             };
             let mut all: Vec<_> = on_bar(st).filter(|(p, w)| !w.is_empty() || p.balance.is_some()).map(|(p, w)| (Some(p), w)).collect();
             if cfg.detail == Detail::Rings && !cfg.both {
