@@ -290,12 +290,18 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
             return None;
         }
         // Later writes to the session do not make this reading newer.
-        let seen = v.get("timestamp").and_then(moment).unwrap_or(seen);
+        let recorded = v.get("timestamp").and_then(moment);
+        let seen = recorded.unwrap_or(seen);
         let mut windows = vec![];
         for k in ["primary", "secondary"] {
             let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
             let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))).unwrap_or(0);
+            // Resumed sessions can repeat an expired snapshot, including an outdated weekly value.
+            // Only the event's own timestamp can establish that it was stale when written.
+            if resets_at > 0 && recorded.is_some_and(|at| resets_at <= at) {
+                return None;
+            }
             windows.push(Window { label: String::new(), used: percentage(w, &["used_percent", "usedPercent"])?, resets_at, length: long, worth: None });
         }
         (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, ..Default::default() })
@@ -499,6 +505,14 @@ mod tests {
             let p = newest_codex(&files, signed_in, |s| Some(s.clone().into_bytes())).unwrap();
             assert_eq!((p.seen, p.windows[0].used), (200, 20.0));
         }
+    }
+    #[test]
+    fn replay_after_reset_does_not_replace_the_new_window() {
+        let fresh = r#"{"timestamp":101,"payload":{"rate_limits":{"primary":{"used_percent":2,"resets_at":18100},"secondary":{"used_percent":13,"resets_at":50000}}}}"#;
+        let replay = r#"{"timestamp":104,"payload":{"rate_limits":{"primary":{"used_percent":40,"resets_at":100},"secondary":{"used_percent":8,"resets_at":50000}}}}"#;
+        let plan = codex(&format!("{fresh}\n{replay}"), 105).unwrap();
+        assert_eq!(plan.seen, 101);
+        assert_eq!(plan.windows, [win(2.0, 18100, 18000), win(13.0, 50000, 7 * DAY)]);
     }
     #[test]
     fn switching_accounts_waits_for_a_new_reading() {

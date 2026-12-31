@@ -1125,7 +1125,14 @@ impl App {
                     _ => Audience::Nobody,
                 };
                 jobs::limits(&self.link, &self.st.cfg.ai, by);
-                self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
+                let delay = if by == Audience::Panel && self.st.cfg.ai.codex && self.st.cfg.ai.ask_codex {
+                    30_000
+                } else if self.st.cfg.bar.zone(Island::Ai).is_some() {
+                    60_000
+                } else {
+                    600_000
+                };
+                self.after(Tick::Limits, delay);
             }
             Tick::Agents => {
                 Maker::ALL.into_iter().for_each(|by| self.look_at_agents(by));

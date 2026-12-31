@@ -4,9 +4,11 @@
 
 ## 特色功能
 
-### 1. Antigravity CLI 额度自动拉取与单色图标
+### 1. AI 额度自动拉取与单色图标
 
 - **改动内容**：
+  - 开启 Codex 主动查询后，额度在工具栏可见时约每分钟向本机 CLI 查询一次，打开额度面板或对应设置页时约每 30 秒查询一次。会话写入不会推迟查询。账户读数优先保留两分钟，之后若仍未查到新数据，则与本地记录比较并采用更新的读数。
+  - 本地额度按修改时间从各日期目录选取最近 12 个会话，支持继续使用早期开建的会话。跳过写入时窗口已过期的记录，避免旧数据覆盖重置后的额度。
   - 复用上游 `crates/core/src/usage/saved.rs` 内置的 `agy usage --json` 解析器，通过 `crates/shell/src/jobs.rs` 新增的 `antigravity()` 与 `antigravity_available()` 后台静默执行 `%LOCALAPPDATA%\agy\bin\agy.exe usage --json`（`CREATE_NO_WINDOW`，成功缓存 290 秒；启动阶段网络/代理未就绪时短冷却 5 秒并防止并发堆积，存在上次有效值时保留旧值并在 60 秒后重试）；`crates/shell/src/app.rs` 在启动后若 CLI 可用但尚未拉取到额度，自动按 15 秒间隔短重试最多 8 次。
   - `crates/core/src/config.rs` 新增 `[ai] antigravity = true`，`crates/shell/src/views/settings.rs`「设置 → AI 额度」新增 **Antigravity** 开关，并补齐中文翻译。
   - `crates/shell/src/views/marks.rs` 新增 `antigravity` 单色矢量符号（基于官方图标轮廓提取），与 Codex/Claude 等服务保持一致，使用主题前景色绘制（深色模式下为白色，无彩色填充）。

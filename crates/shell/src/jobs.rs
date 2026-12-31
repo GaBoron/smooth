@@ -578,25 +578,26 @@ pub fn agents(link: &Link, by: Maker) {
         link.send(Msg::Agents(by, all, files));
     });
 }
-/// Tells the limits, and asks the programs themselves if what they left is old and somebody would see the answer.
+/// Show available readings immediately and refresh visible accounts in the background.
 pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
+    static REQUEST: Turn = Turn(AtomicU64::new(0));
+    let turn = REQUEST.next();
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
         let Some((all, found)) = read_limits(&cfg) else { return };
-        let seen = |id: &str| all.iter().find(|p| p.id == id).map(|p| p.seen);
-        let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex"))];
+        if !REQUEST.counts(turn) {
+            return;
+        }
+        let claude = all.iter().find(|p| p.id == "claude").map(|p| p.seen);
+        let asks = [(Who::Codex, cfg.codex && cfg.ask_codex, None), (Who::Claude, cfg.claude && cfg.ask_claude, claude)];
         // Nobody waits for the answers.
         link.send(Msg::Limits(all, found));
-        let mut new = false;
         for (who, wanted, seen) in asks {
-            if wanted {
-                new |= ask::ask(who, seen, by);
-            } else {
+            if !wanted {
                 ask::forget(who);
+            } else if ask::ask(who, seen, by) {
+                link.send(Msg::MoreLimits);
             }
-        }
-        if new {
-            link.send(Msg::MoreLimits);
         }
     });
 }
@@ -617,13 +618,12 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     let since = || age(&home.as_ref()?.join("auth.json"));
     let codex_since = since();
     if let Some(home) = &home {
-        all.extend(codex(home.join("sessions"), codex_since));
-        let (asked, _) = ask::known(Who::Codex);
+        let (mut asked, _) = ask::known(Who::Codex);
         if asked.as_ref().is_some_and(|p| codex_since.is_some_and(|t| p.seen < t)) {
             ask::forget(Who::Codex);
-        } else {
-            all.extend(asked.filter(|_| cfg.ask_codex));
+            asked = None;
         }
+        all.extend(account_reading(asked.filter(|_| cfg.ask_codex), os::util::now(), || codex(home.join("sessions"), codex_since)));
     }
     let files = os::agents::limits(cfg.t3);
     let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|t| usage::t3(t)).collect();
@@ -818,27 +818,46 @@ fn claude_app(f: Dated) -> Option<Plan> {
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
 }
+/// Give a direct answer two refresh cycles of priority. Session timestamps date the
+/// event, not necessarily the limits it repeats. Fall back if requests keep failing.
+fn account_reading(direct: Option<Plan>, now: i64, local: impl FnOnce() -> Option<Plan>) -> Option<Plan> {
+    if direct.as_ref().is_some_and(|p| (0..120).contains(&(now - p.seen))) {
+        return direct;
+    }
+    local().into_iter().chain(direct).filter(|p| p.seen <= now).max_by_key(|p| p.seen)
+}
 fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
-    // Year, month, day: the newest folders are the last ones by name.
-    let newest = |p: &PathBuf| {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect();
-        v.sort();
-        v.reverse();
-        v
-    };
-    let days = newest(&root).into_iter().take(2).flat_map(|y| newest(&y).into_iter().take(2)).flat_map(|m| newest(&m).into_iter().take(4));
-    let mut files: Vec<_> = days.take(6).flat_map(|d| newest(&d)).filter_map(|f| Some((age(&f)?, f))).collect();
-    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    // A resumed conversation stays in the directory of its creation date.
+    fn entries(dir: PathBuf) -> impl Iterator<Item = std::fs::DirEntry> {
+        std::fs::read_dir(dir).into_iter().flatten().flatten()
+    }
+    fn folders(dir: PathBuf) -> impl Iterator<Item = PathBuf> {
+        entries(dir).filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path())
+    }
+    let days = folders(root).flat_map(folders).flat_map(folders);
+    let mut files: Vec<_> = days
+        .flat_map(entries)
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension()? != "jsonl" {
+                return None;
+            }
+            let meta = entry.metadata().ok()?;
+            Some((meta.modified().ok()?, path, meta.len()))
+        })
+        .collect();
+    files.sort_unstable_by_key(|f| std::cmp::Reverse(f.0));
     files.truncate(12);
     // Nothing has to be read again while none of them has grown.
-    type Seen = (Option<i64>, Vec<(PathBuf, u64)>);
+    type Seen = (Option<i64>, Vec<(std::time::SystemTime, PathBuf, u64)>);
     static KEPT: Mutex<Option<(Seen, Option<Plan>)>> = Mutex::new(None);
-    let seen = (since, files.iter().map(|(_, f)| (f.clone(), f.metadata().map_or(0, |m| m.len()))).collect());
+    let seen = (since, files);
     let mut kept = KEPT.lock().unwrap();
     if let Some((_, plan)) = kept.as_ref().filter(|k| k.0 == seen) {
         return plan.clone();
     }
+    let files: Vec<_> = seen.1.iter().filter_map(|(at, path, _)| Some((at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64, path))).collect();
     let plan = usage::newest_codex(&files, since, |f| {
         // The limits are repeated all the time, so the end of the file is enough.
         let mut f = std::fs::File::open(f).ok()?;
@@ -924,6 +943,15 @@ pub fn load_settings(link: &Link) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_reading_wins_until_refreshes_have_failed() {
+        let plan = |seen| Plan { seen, ..Plan::default() };
+        assert_eq!(account_reading(Some(plan(100)), 219, || panic!()), Some(plan(100)));
+        assert_eq!(account_reading(Some(plan(100)), 220, || Some(plan(200))), Some(plan(200)));
+        assert_eq!(account_reading(Some(plan(100)), 220, || Some(plan(80))), Some(plan(100)));
+        assert_eq!(account_reading(None, 220, || Some(plan(200))), Some(plan(200)));
+    }
 
     #[test]
     fn claude_app_file_finds_msix_and_picks_newest() {

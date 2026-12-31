@@ -56,14 +56,17 @@ static MEMORY: [Mutex<Memory>; 2] = [const { Mutex::new(Memory::NEW) }; 2];
 impl Memory {
     const NEW: Memory = Memory { at: None, outcome: Outcome::None, plan: None };
     /// Whether to ask now. `seen`: how old the newest numbers are, whoever they come from.
-    fn due(&self, now: i64, seen: Option<i64>, by: Audience) -> bool {
+    fn due(&self, who: Who, now: i64, seen: Option<i64>, by: Audience) -> bool {
+        if self.outcome == Outcome::Spent || by == Audience::Nobody {
+            return false;
+        }
+        if who == Who::Codex {
+            // A new token event can carry cached limits. Only a direct request starts the cooldown.
+            let interval = if by == Audience::Panel { 30 } else { 60 };
+            return self.at.is_none_or(|t| !(0..interval).contains(&(now - t)));
+        }
         let within = |time: i64| [self.at, seen].into_iter().flatten().any(|t| (0..time).contains(&(now - t)));
-        self.outcome != Outcome::Spent
-            && match by {
-                Audience::Nobody => false,
-                Audience::Bar => !within(WATCH),
-                Audience::Panel => !within(AGAIN),
-            }
+        !within(if by == Audience::Panel { AGAIN } else { WATCH })
     }
     fn heard(&mut self, answer: Result<Report, Outcome>) {
         self.outcome = match answer {
@@ -92,20 +95,25 @@ pub fn forget(who: Who) {
 }
 /// Ask if it is time to, which takes a moment. `true` if there is something new to tell.
 pub fn ask(who: Who, seen: Option<i64>, by: Audience) -> bool {
-    {
+    let started = {
         let mut m = MEMORY[who as usize].lock().unwrap();
         let now = util::now();
-        if !m.due(now, seen, by) {
+        if !m.due(who, now, seen, by) {
             return false;
         }
         // Nobody else asks while this one waits for the answer.
         m.at = Some(now);
-    }
+        now
+    };
     let answer = match who {
         Who::Claude => find_claude().and_then(|exe| claude(&exe, &util::data_dir(), PATIENCE)),
         Who::Codex => find_codex().ok_or(Outcome::Missing).and_then(|exe| codex(&exe, &util::data_dir(), PATIENCE)),
     };
-    MEMORY[who as usize].lock().unwrap().heard(answer);
+    let mut m = MEMORY[who as usize].lock().unwrap();
+    if m.at != Some(started) && !matches!(answer, Ok(Report::Spent)) {
+        return false;
+    }
+    m.heard(answer);
     true
 }
 
@@ -236,7 +244,7 @@ mod tests {
 
     #[test]
     fn asks_only_when_it_is_worth_it() {
-        let due = |at, outcome, seen, by| Memory { at, outcome, plan: None }.due(5000, seen, by);
+        let due = |at, outcome, seen, by| Memory { at, outcome, plan: None }.due(Who::Claude, 5000, seen, by);
         assert!(due(None, Outcome::None, None, Audience::Bar) && due(None, Outcome::None, Some(4000), Audience::Panel));
         assert!(!due(None, Outcome::None, None, Audience::Nobody), "nobody sees it");
         assert!(!due(None, Outcome::None, Some(4500), Audience::Panel), "somebody else has just told");
@@ -247,6 +255,16 @@ mod tests {
         assert!(due(Some(3200), Outcome::Limits, None, Audience::Bar) && !due(Some(3201), Outcome::Limits, None, Audience::Bar), "every half hour on the bar");
         assert!(due(Some(9000), Outcome::Limits, Some(9000), Audience::Panel), "the clock was set back");
         assert!(!due(Some(0), Outcome::Spent, None, Audience::Panel), "never again");
+    }
+    #[test]
+    fn session_writes_do_not_postpone_account_queries() {
+        let due = |at, by| Memory { at, ..Memory::NEW }.due(Who::Codex, 5000, Some(5000), by);
+        assert!(due(None, Audience::Bar));
+        assert!(!due(None, Audience::Nobody));
+        assert!(!due(Some(4941), Audience::Bar));
+        assert!(due(Some(4940), Audience::Bar));
+        assert!(!due(Some(4971), Audience::Panel));
+        assert!(due(Some(4970), Audience::Panel));
     }
     #[test]
     fn takes_the_newest_program_that_knows_the_question() {
@@ -273,7 +291,7 @@ mod tests {
             let (exe, dir) = fake(name, &format!("echo %*>>\"%~dp0asked.txt\"\r\necho {says}"));
             let mut m = Memory::NEW;
             for now in [10_000, 20_000, 30_000] {
-                if m.due(now, None, Audience::Panel) {
+                if m.due(Who::Claude, now, None, Audience::Panel) {
                     m.at = Some(now);
                     m.heard(claude(&exe, &dir, LONG));
                 }
@@ -282,6 +300,17 @@ mod tests {
             assert!(asked.lines().all(|l| l.trim() == "-p /usage --output-format stream-json --verbose --safe-mode --no-session-persistence --tools \"\""), "{asked}");
             assert_eq!((m.outcome, asked.lines().count()), (outcome, times));
             let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+    #[test]
+    #[ignore = "requires a signed-in local CLI and network access"]
+    fn live_account_limits() {
+        let exe = find_codex().expect("CLI missing");
+        let Ok(Report::Limits(plan)) = codex(&exe, &util::data_dir(), PATIENCE) else { panic!("no account limits") };
+        assert!(!plan.windows.is_empty());
+        for window in plan.windows {
+            assert!((0.0..=100.0).contains(&window.used));
+            println!("{} min: {}% used", window.length / 60, window.used);
         }
     }
     #[test]
