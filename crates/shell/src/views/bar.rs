@@ -271,10 +271,23 @@ fn on_bar(st: &State) -> impl Iterator<Item = (&Plan, Vec<Window>)> {
 }
 /// Limits around each other, the first one outside, in this colour until one is nearly used up.
 fn limit_rings(ui: &Ui, r: Rect, all: &[Window], radius: f32, width: f32, quiet: Color) {
+    let (ai, now) = (&ui.st.cfg.ai, utc(ui.st));
+    let gap = 1.4;
     for (i, w) in all.iter().enumerate() {
         let (c, v) = (&ui.c, w.used / 100.0);
         let col = if v > 0.8 { load_color(c, v) } else { quiet };
-        ui.p.ring(r.cx(), r.cy(), radius - (width + 1.4) * i as f32, width, ui.st.cfg.ai.shown(v), col, load_track(c, v));
+        let radius = radius - (width + gap) * i as f32;
+        ui.p.ring(r.cx(), r.cy(), radius, width, ai.shown(v), col, load_track(c, v));
+        if let Some(gone) = w.gone(now) {
+            // Arcs run clockwise even when the painter mirrors individual points.
+            let (sin, cos) = (ai.shown(gone) * std::f32::consts::TAU).sin_cos();
+            let dx = radius * sin;
+            let x = if ui.p.mirrored() { r.cx() - dx } else { r.cx() + dx };
+            let y = r.cy() - radius * cos;
+            // Share the gap between adjacent outlines so aligned dots stay separate.
+            ui.p.circle(x, y, (width + gap) / 2.0, c.solid);
+            ui.p.circle(x, y, width / 2.0 + 0.15, c.text);
+        }
     }
 }
 
